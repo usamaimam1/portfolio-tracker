@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Box, List, ListItemButton, Paper, TextField, Typography } from '@mui/material'
 import { formatPrice } from '../lib/portfolio'
 
 export interface SymbolOption {
@@ -64,80 +65,79 @@ export function SymbolCombobox({
     setOpen(false)
   }
 
-  const displayValue = open ? query : (selected?.symbol ?? value)
+  const display = open ? query : selected ? `${selected.symbol} — ${selected.name}` : query
 
   return (
-    <div ref={rootRef} className="relative">
-      <input
-        type="text"
-        role="combobox"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        disabled={disabled || options.length === 0}
-        value={displayValue}
-        placeholder={options.length === 0 ? 'Sync indexes to load symbols' : placeholder}
-        onFocus={() => {
-          setOpen(true)
-          setQuery(selected?.symbol ?? value)
-        }}
+    <Box ref={rootRef} sx={{ position: 'relative' }}>
+      <TextField
+        fullWidth
+        size="small"
+        disabled={disabled}
+        placeholder={placeholder}
+        value={display}
         onChange={(e) => {
           setQuery(e.target.value)
           setOpen(true)
-          if (!e.target.value) onChange('', null)
+          if (value) onChange('', null)
         }}
+        onFocus={() => setOpen(true)}
         onKeyDown={(e) => {
-          if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) {
-            setOpen(true)
-            return
-          }
+          if (!open) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
-            setHighlight((i) => Math.min(i + 1, filtered.length - 1))
-          }
-          if (e.key === 'ArrowUp') {
+            setHighlight((h) => Math.min(h + 1, Math.max(filtered.length - 1, 0)))
+          } else if (e.key === 'ArrowUp') {
             e.preventDefault()
-            setHighlight((i) => Math.max(i - 1, 0))
-          }
-          if (e.key === 'Enter' && open && filtered[highlight]) {
+            setHighlight((h) => Math.max(h - 1, 0))
+          } else if (e.key === 'Enter' && filtered[highlight]) {
             e.preventDefault()
             pick(filtered[highlight])
+          } else if (e.key === 'Escape') {
+            setOpen(false)
           }
-          if (e.key === 'Escape') setOpen(false)
         }}
-        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
-        autoComplete="off"
+        inputProps={{ role: 'combobox', 'aria-expanded': open, 'aria-controls': listId }}
       />
-
-      {open && filtered.length > 0 && (
-        <ul
+      {open && (
+        <Paper
           id={listId}
-          role="listbox"
-          className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl"
+          sx={{
+            position: 'absolute',
+            zIndex: 20,
+            left: 0,
+            right: 0,
+            mt: 0.5,
+            maxHeight: 280,
+            overflow: 'auto',
+          }}
         >
-          {filtered.map((option, i) => (
-            <li key={option.symbol} role="option" aria-selected={option.symbol === value}>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pick(option)}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm ${
-                  i === highlight ? 'bg-emerald-500/15' : 'hover:bg-slate-800'
-                }`}
-              >
-                <span className="font-medium text-slate-100">{option.symbol}</span>
-                <span className="text-slate-400">{formatPrice(option.price)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+          <List dense disablePadding>
+            {filtered.length === 0 ? (
+              <Box sx={{ px: 2, py: 1.5 }}>
+                <Typography variant="body2" color="text.secondary">
+                  No matches
+                </Typography>
+              </Box>
+            ) : (
+              filtered.slice(0, 50).map((o, i) => (
+                <ListItemButton
+                  key={o.symbol}
+                  selected={i === highlight}
+                  onMouseEnter={() => setHighlight(i)}
+                  onClick={() => pick(o)}
+                >
+                  <Box sx={{ width: '100%' }}>
+                    <Typography fontWeight={600}>{o.symbol}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {o.name} · {formatPrice(o.price)}
+                    </Typography>
+                  </Box>
+                </ListItemButton>
+              ))
+            )}
+          </List>
+        </Paper>
       )}
-
-      {open && query && filtered.length === 0 && (
-        <p className="absolute z-20 mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-400 shadow-xl">
-          No matching symbols. Sync indexes or try another search.
-        </p>
-      )}
-    </div>
+    </Box>
   )
 }

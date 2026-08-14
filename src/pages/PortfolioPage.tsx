@@ -1,10 +1,34 @@
 import { useMemo, useState } from 'react'
-import { Card, EmptyState, LoadingState } from '../components/ui'
-import { ShariahBadge } from '../components/ShariahBadge'
-import { SortableTh } from '../components/SortableTh'
+import {
+  Box,
+  Card,
+  CardContent,
+  Chip,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Tooltip,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material'
+import { HoldingDetailDrawer } from '../components/HoldingDetailDrawer'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { useTableSort } from '../hooks/useTableSort'
-import { filterByCompliance, formatPct, formatPkr, formatQty } from '../lib/portfolio'
+import {
+  filterByCompliance,
+  formatPct,
+  formatPkr,
+  formatQty,
+  summarizeCompliance,
+} from '../lib/portfolio'
 import type { ComplianceFilter, Holding } from '../types'
 
 type HoldingsSortKey =
@@ -18,7 +42,15 @@ type HoldingsSortKey =
   | 'pnl'
   | 'day'
 
-const holdingsAccessors: Record<HoldingsSortKey, (h: Holding) => string | number | boolean | null> = {
+type HoldingRow = Holding & {
+  totalQuantity: number
+  brokerQuantity: number | null
+}
+
+const holdingsAccessors: Record<
+  HoldingsSortKey,
+  (h: HoldingRow) => string | number | boolean | null
+> = {
   symbol: (h) => h.symbol,
   compliance: (h) => h.shariahCompliant,
   quantity: (h) => h.quantity,
@@ -31,135 +63,364 @@ const holdingsAccessors: Record<HoldingsSortKey, (h: Holding) => string | number
 }
 
 export function PortfolioPage() {
-  const { holdings, summary, compliance, loading } = usePortfolioContext()
+  const { holdings, holdingAllocations, holdingSectors, brokers, loading } = usePortfolioContext()
   const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('all')
+  const [brokerFilter, setBrokerFilter] = useState('all')
+  const [selected, setSelected] = useState<Holding | null>(null)
   const { sortKey, sortDir, toggle, sort } = useTableSort<HoldingsSortKey>('value', 'desc')
 
+  const brokerScopedHoldings = useMemo((): HoldingRow[] => {
+    if (brokerFilter === 'all') {
+      return holdings.map((holding) => ({
+        ...holding,
+        totalQuantity: holding.quantity,
+        brokerQuantity: null,
+      }))
+    }
+
+    const rows: HoldingRow[] = []
+    for (const holding of holdings) {
+      const brokerQty = holdingAllocations
+        .filter(
+          (allocation) =>
+            allocation.symbol === holding.symbol && allocation.broker_id === brokerFilter,
+        )
+        .reduce((sum, allocation) => sum + Number(allocation.quantity), 0)
+
+      if (brokerQty <= 0) continue
+
+      const share = holding.quantity > 0 ? brokerQty / holding.quantity : 0
+      rows.push({
+        ...holding,
+        quantity: brokerQty,
+        totalQuantity: holding.quantity,
+        brokerQuantity: brokerQty,
+        marketValue: holding.marketValue * share,
+        costBasis: holding.costBasis * share,
+        unrealizedPnl: holding.unrealizedPnl * share,
+        portfolioWeight: 0,
+      })
+    }
+
+    const totalValue = rows.reduce((sum, row) => sum + row.marketValue, 0)
+    for (const row of rows) {
+      row.portfolioWeight = totalValue > 0 ? (row.marketValue / totalValue) * 100 : 0
+    }
+
+    return rows.sort((a, b) => b.marketValue - a.marketValue)
+  }, [brokerFilter, holdingAllocations, holdings])
+
   const filtered = useMemo(
-    () => filterByCompliance(holdings, complianceFilter),
-    [holdings, complianceFilter],
+    () => filterByCompliance(brokerScopedHoldings, complianceFilter),
+    [brokerScopedHoldings, complianceFilter],
   )
-  const sorted = useMemo(
-    () => sort(filtered, holdingsAccessors),
-    [filtered, sort],
+  const sorted = useMemo(() => sort(filtered, holdingsAccessors), [filtered, sort])
+
+  const filteredSummary = useMemo(() => {
+    const totalValue = filtered.reduce((sum, row) => sum + row.marketValue, 0)
+    const totalCost = filtered.reduce((sum, row) => sum + row.costBasis, 0)
+    return {
+      totalValue,
+      totalCost,
+      unrealizedPnl: totalValue - totalCost,
+      count: filtered.length,
+    }
+  }, [filtered])
+
+  const filteredCompliance = useMemo(() => summarizeCompliance(filtered), [filtered])
+
+  const selectedBrokerName =
+    brokerFilter === 'all'
+      ? null
+      : (brokers.find((broker) => broker.id === brokerFilter)?.name ?? 'Selected broker')
+
+  const header = (label: string, key: HoldingsSortKey, align: 'left' | 'right' = 'left') => (
+    <TableCell
+      align={align}
+      onClick={() => toggle(key)}
+      sx={{ cursor: 'pointer', userSelect: 'none' }}
+    >
+      {label}
+      {sortKey === key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+    </TableCell>
   )
 
-  if (loading) return <LoadingState />
+  if (loading) return <Typography color="text.secondary">Loading…</Typography>
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Holdings</h2>
-          <p className="text-sm text-slate-400">
-            {holdings.length} positions · {formatPkr(summary.totalValue)} total value
-          </p>
-        </div>
-        <div className="flex rounded-lg border border-slate-700 p-1">
-          {(
-            [
-              ['all', 'All'],
-              ['shariah', 'Shariah'],
-              ['non-shariah', 'Non-compliant'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => setComplianceFilter(value)}
-              className={`rounded-md px-3 py-1.5 text-sm ${
-                complianceFilter === value
-                  ? 'bg-slate-700 text-slate-100'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+    <Stack spacing={3}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2}>
+        <Box>
+          <Typography variant="h5">Holdings</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {filteredSummary.count} positions · {formatPkr(filteredSummary.totalValue)}
+            {selectedBrokerName ? ` · ${selectedBrokerName}` : ''} · click a row for trade detail
+          </Typography>
+        </Box>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center">
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <InputLabel>Broker</InputLabel>
+            <Select
+              label="Broker"
+              value={brokerFilter}
+              onChange={(event) => setBrokerFilter(event.target.value)}
             >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card title="Shariah compliant">
-          <p className="text-2xl font-semibold text-emerald-400">
-            {compliance.compliantWeight.toFixed(1)}%
-          </p>
-          <p className="mt-1 text-sm text-slate-400">
-            {formatPkr(compliance.compliantValue)} · {compliance.compliantCount} holdings
-          </p>
-        </Card>
-        <Card title="Non-compliant exposure">
-          <p
-            className={`text-2xl font-semibold ${
-              compliance.nonCompliantWeight > 0 ? 'text-rose-400' : 'text-slate-400'
-            }`}
+              <MenuItem value="all">All brokers</MenuItem>
+              {brokers.map((broker) => (
+                <MenuItem key={broker.id} value={broker.id}>
+                  {broker.name}
+                  {!broker.is_active ? ' (inactive)' : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={complianceFilter}
+            onChange={(_, v) => v && setComplianceFilter(v)}
           >
-            {compliance.nonCompliantWeight.toFixed(1)}%
-          </p>
-          <p className="mt-1 text-sm text-slate-400">
-            {formatPkr(compliance.nonCompliantValue)} · {compliance.nonCompliantCount} holdings
-          </p>
-        </Card>
-      </div>
+            <ToggleButton value="all">All</ToggleButton>
+            <ToggleButton value="shariah">Shariah</ToggleButton>
+            <ToggleButton value="non-shariah">Non-compliant</ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+      </Stack>
 
-      <Card title="Your portfolio">
-        {filtered.length === 0 ? (
-          <EmptyState message="No holdings match this filter." />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-sm">
-              <thead>
-                <tr className="text-left text-slate-500">
-                  <SortableTh label="Symbol" sortKey="symbol" activeKey={sortKey} sortDir={sortDir} onSort={toggle} />
-                  <SortableTh label="Compliance" sortKey="compliance" activeKey={sortKey} sortDir={sortDir} onSort={toggle} />
-                  <SortableTh label="Qty" sortKey="quantity" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="Avg cost" sortKey="avgCost" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="Price" sortKey="price" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="Value" sortKey="value" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="Weight" sortKey="weight" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="P&L" sortKey="pnl" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                  <SortableTh label="Day" sortKey="day" activeKey={sortKey} sortDir={sortDir} onSort={toggle} align="right" />
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((h) => (
-                  <tr
-                    key={h.symbol}
-                    className={`border-t border-slate-800 ${!h.shariahCompliant ? 'bg-rose-500/5' : ''}`}
-                  >
-                    <td className="py-2.5 font-medium">{h.symbol}</td>
-                    <td className="py-2.5">
-                      <ShariahBadge compliant={h.shariahCompliant} />
-                    </td>
-                    <td className="py-2.5 text-right text-slate-300">{formatQty(h.quantity)}</td>
-                    <td className="py-2.5 text-right text-slate-400">{formatPkr(h.avgCost)}</td>
-                    <td className="py-2.5 text-right">
-                      {h.currentPrice !== null ? formatPkr(h.currentPrice) : '—'}
-                    </td>
-                    <td className="py-2.5 text-right">{formatPkr(h.marketValue)}</td>
-                    <td className="py-2.5 text-right">{h.portfolioWeight.toFixed(2)}%</td>
-                    <td
-                      className={`py-2.5 text-right ${
-                        h.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+        <Card sx={{ flex: 1 }}>
+          <CardContent>
+            <Typography variant="overline" color="text.secondary">
+              {selectedBrokerName ? `${selectedBrokerName} value` : 'Portfolio value'}
+            </Typography>
+            <Typography variant="h4">{formatPkr(filteredSummary.totalValue)}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {filteredSummary.count} holdings · P&L {formatPkr(filteredSummary.unrealizedPnl)}
+            </Typography>
+          </CardContent>
+        </Card>
+        <Card sx={{ flex: 1 }}>
+          <CardContent>
+            <Typography variant="overline" color="text.secondary">
+              Shariah compliant
+            </Typography>
+            <Typography variant="h4" color="success.main">
+              {filteredCompliance.compliantWeight.toFixed(1)}%
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {formatPkr(filteredCompliance.compliantValue)} · {filteredCompliance.compliantCount}{' '}
+              holdings
+            </Typography>
+          </CardContent>
+        </Card>
+        <Card sx={{ flex: 1 }}>
+          <CardContent>
+            <Typography variant="overline" color="text.secondary">
+              Non-compliant
+            </Typography>
+            <Typography
+              variant="h4"
+              color={
+                filteredCompliance.nonCompliantWeight > 0 ? 'error.main' : 'text.secondary'
+              }
+            >
+              {filteredCompliance.nonCompliantWeight.toFixed(1)}%
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {formatPkr(filteredCompliance.nonCompliantValue)} ·{' '}
+              {filteredCompliance.nonCompliantCount} holdings
+            </Typography>
+          </CardContent>
+        </Card>
+      </Stack>
+
+      <Card>
+        <CardContent sx={{ p: 0, '&:last-child': { pb: 0 } }}>
+          {filtered.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ p: 3 }}>
+              No holdings match this filter
+              {selectedBrokerName
+                ? `. Assign quantity to ${selectedBrokerName} in a holding drawer first.`
+                : '.'}
+            </Typography>
+          ) : (
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  {header('Symbol', 'symbol')}
+                  <TableCell>Allocation</TableCell>
+                  {header('Compliance', 'compliance')}
+                  {header(
+                    selectedBrokerName ? 'Broker qty' : 'Qty',
+                    'quantity',
+                    'right',
+                  )}
+                  {header('Avg cost', 'avgCost', 'right')}
+                  {header('Price', 'price', 'right')}
+                  {header('Value', 'value', 'right')}
+                  {header('Weight', 'weight', 'right')}
+                  {header('P&L', 'pnl', 'right')}
+                  {header('Day', 'day', 'right')}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {sorted.map((h) => {
+                  const fullHolding = holdings.find((holding) => holding.symbol === h.symbol) ?? h
+                  const allocations = holdingAllocations.filter(
+                    (allocation) => allocation.symbol === h.symbol,
+                  )
+                  const byBroker = new Map<string, number>()
+                  for (const allocation of allocations) {
+                    byBroker.set(
+                      allocation.broker_id,
+                      (byBroker.get(allocation.broker_id) ?? 0) + Number(allocation.quantity),
+                    )
+                  }
+                  const allocated = [...byBroker.values()].reduce(
+                    (sum, quantity) => sum + quantity,
+                    0,
+                  )
+                  const unallocated = Math.max(0, h.totalQuantity - allocated)
+                  const balanced = Math.abs(allocated - h.totalQuantity) < 0.0001
+
+                  return (
+                    <TableRow
+                      key={h.symbol}
+                      hover
+                      selected={selected?.symbol === h.symbol}
+                      onClick={() => setSelected(fullHolding)}
+                      sx={{ cursor: 'pointer' }}
                     >
-                      {formatPkr(h.unrealizedPnl)}
-                    </td>
-                    <td
-                      className={`py-2.5 text-right ${
-                        h.dayChangePct !== null && h.dayChangePct >= 0
-                          ? 'text-emerald-400'
-                          : 'text-rose-400'
-                      }`}
-                    >
-                      {h.dayChangePct !== null ? formatPct(h.dayChangePct) : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      <TableCell>
+                        <Typography fontWeight={600}>{h.symbol}</Typography>
+                      {(() => {
+                        const sector = holdingSectors.find((s) => s.symbol === h.symbol)?.sector
+                        return sector ? (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            {sector}
+                          </Typography>
+                        ) : null
+                      })()}
+                      {brokerFilter !== 'all' && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            of {formatQty(h.totalQuantity)} total
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          label={
+                            balanced
+                              ? 'Assigned'
+                              : `${formatQty(allocated)} / ${formatQty(h.totalQuantity)}`
+                          }
+                          color={balanced ? 'success' : 'warning'}
+                          variant="outlined"
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          label={h.shariahCompliant ? 'Shariah' : 'Non'}
+                          color={h.shariahCompliant ? 'success' : 'warning'}
+                          variant="outlined"
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Tooltip
+                          arrow
+                          placement="top"
+                          title={
+                            <Box sx={{ minWidth: 170, py: 0.5 }}>
+                              <Typography variant="caption" fontWeight={700}>
+                                Quantity by broker
+                              </Typography>
+                              {[...byBroker.entries()].map(([brokerId, quantity]) => (
+                                <Stack
+                                  key={brokerId}
+                                  direction="row"
+                                  justifyContent="space-between"
+                                  spacing={2}
+                                >
+                                  <Typography variant="caption">
+                                    {brokers.find((broker) => broker.id === brokerId)?.name ??
+                                      'Unknown'}
+                                  </Typography>
+                                  <Typography variant="caption" fontWeight={700}>
+                                    {formatQty(quantity)}
+                                  </Typography>
+                                </Stack>
+                              ))}
+                              {unallocated > 0 && (
+                                <Stack
+                                  direction="row"
+                                  justifyContent="space-between"
+                                  spacing={2}
+                                >
+                                  <Typography variant="caption">Unallocated</Typography>
+                                  <Typography variant="caption" fontWeight={700}>
+                                    {formatQty(unallocated)}
+                                  </Typography>
+                                </Stack>
+                              )}
+                              {allocations.length === 0 && (
+                                <Typography variant="caption">
+                                  No broker allocation yet
+                                </Typography>
+                              )}
+                            </Box>
+                          }
+                        >
+                          <Box
+                            component="span"
+                            sx={{
+                              cursor: 'help',
+                              borderBottom: '1px dotted',
+                              borderColor: 'text.secondary',
+                            }}
+                          >
+                            {formatQty(h.quantity)}
+                          </Box>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell align="right">{formatPkr(h.avgCost)}</TableCell>
+                      <TableCell align="right">
+                        {h.currentPrice !== null ? formatPkr(h.currentPrice) : '—'}
+                      </TableCell>
+                      <TableCell align="right">{formatPkr(h.marketValue)}</TableCell>
+                      <TableCell align="right">{h.portfolioWeight.toFixed(2)}%</TableCell>
+                      <TableCell
+                        align="right"
+                        sx={{ color: h.unrealizedPnl >= 0 ? 'success.main' : 'error.main' }}
+                      >
+                        {formatPkr(h.unrealizedPnl)}
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={{
+                          color:
+                            h.dayChangePct != null && h.dayChangePct >= 0
+                              ? 'success.main'
+                              : 'error.main',
+                        }}
+                      >
+                        {h.dayChangePct != null ? formatPct(h.dayChangePct) : '—'}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
       </Card>
-    </div>
+
+      <HoldingDetailDrawer
+        holding={selected}
+        open={!!selected}
+        onClose={() => setSelected(null)}
+      />
+    </Stack>
   )
 }

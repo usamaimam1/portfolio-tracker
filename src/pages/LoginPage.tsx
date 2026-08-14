@@ -1,11 +1,19 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
-import { ErrorBanner, LoadingState } from '../components/ui'
+import { Navigate } from 'react-router-dom'
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
 
 export function LoginPage() {
   const { user, authLoading, signIn, signUp } = usePortfolioContext()
-  const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
@@ -13,93 +21,87 @@ export function LoginPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  if (authLoading) return <LoadingState />
-
-  if (user) return <Navigate to="/" replace />
+  if (!authLoading && user) return <Navigate to="/" replace />
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSubmitting(true)
     setError(null)
     setMessage(null)
-
-    const { error: authError } =
+    const result =
       mode === 'signin' ? await signIn(email, password) : await signUp(email, password)
-
-    if (authError) {
-      setError(authError.message)
-    } else if (mode === 'signup') {
-      setMessage('Check your email to confirm your account, then sign in.')
-    } else {
-      navigate('/', { replace: true })
-    }
     setSubmitting(false)
+    if (result.error) {
+      setError(result.error.message)
+      return
+    }
+    if (mode === 'signup') setMessage('Check your email to confirm, then sign in.')
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-xl">
-        <p className="text-xs uppercase tracking-widest text-emerald-400">PSX Portfolio</p>
-        <h1 className="mt-1 text-2xl font-semibold text-slate-100">
-          {mode === 'signin' ? 'Welcome back' : 'Create account'}
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Track your PSX holdings against KMI-30 and KSE-100.
-        </p>
+    <Box
+      sx={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        bgcolor: 'background.default',
+        p: 2,
+      }}
+    >
+      <Card sx={{ width: '100%', maxWidth: 420 }}>
+        <CardContent sx={{ p: 3 }}>
+          <Typography variant="overline" color="primary">
+            PSX Portfolio Admin
+          </Typography>
+          <Typography variant="h5" sx={{ mb: 0.5 }}>
+            {mode === 'signin' ? 'Sign in' : 'Create account'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+            Enterprise console for holdings, brokers, and owners.
+          </Typography>
 
-        {error && (
-          <div className="mt-4">
-            <ErrorBanner message={error} />
-          </div>
-        )}
-        {message && (
-          <p className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-            {message}
-          </p>
-        )}
+          {error && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {error}
+            </Alert>
+          )}
+          {message && (
+            <Alert severity="success" sx={{ mb: 2 }}>
+              {message}
+            </Alert>
+          )}
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <label className="block">
-            <span className="text-sm text-slate-400">Email</span>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
-            />
-          </label>
-          <label className="block">
-            <span className="text-sm text-slate-400">Password</span>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-emerald-500"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-emerald-600 py-2.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-          >
-            {submitting ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Sign up'}
-          </button>
-        </form>
-
-        <p className="mt-4 text-center text-sm text-slate-400">
-          {mode === 'signin' ? "Don't have an account?" : 'Already have an account?'}{' '}
-          <button
-            type="button"
-            onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
-            className="text-emerald-400 hover:underline"
-          >
-            {mode === 'signin' ? 'Sign up' : 'Sign in'}
-          </button>
-        </p>
-      </div>
-    </div>
+          <Box component="form" onSubmit={handleSubmit}>
+            <Stack spacing={2}>
+              <TextField
+                label="Email"
+                type="email"
+                required
+                fullWidth
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <TextField
+                label="Password"
+                type="password"
+                required
+                fullWidth
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <Button type="submit" variant="contained" size="large" disabled={submitting}>
+                {submitting ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Sign up'}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
+              >
+                {mode === 'signin' ? 'Need an account? Sign up' : 'Have an account? Sign in'}
+              </Button>
+            </Stack>
+          </Box>
+        </CardContent>
+      </Card>
+    </Box>
   )
 }

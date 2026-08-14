@@ -6,6 +6,69 @@ export type SyncMode = 'benchmark' | 'listings' | 'full'
 
 export type TransactionType = 'buy' | 'sell'
 
+export interface Broker {
+  id: string
+  user_id: string
+  name: string
+  account_number: string | null
+  notes: string | null
+  is_active: boolean
+  created_at: string
+}
+
+export interface PortfolioOwner {
+  id: string
+  user_id: string
+  name: string
+  relationship: string | null
+  notes: string | null
+  is_active: boolean
+  created_at: string
+}
+
+export interface HoldingAllocation {
+  id: string
+  user_id: string
+  symbol: string
+  broker_id: string
+  portfolio_owner_id: string
+  quantity: number
+  created_at: string
+  updated_at: string
+}
+
+export interface HoldingSector {
+  user_id: string
+  symbol: string
+  sector: string
+  updated_at: string
+}
+
+export interface Dividend {
+  id: string
+  user_id: string
+  symbol: string
+  payment_date: string
+  amount: number
+  dividend_per_share: number | null
+  shares_eligible: number | null
+  broker_id: string | null
+  portfolio_owner_id: string | null
+  notes: string | null
+  created_at: string
+}
+
+export interface PartySummaryRow {
+  id: string | null
+  name: string
+  buyQty: number
+  sellQty: number
+  netQty: number
+  buyValue: number
+  sellValue: number
+  tradeCount: number
+}
+
 export interface Transaction {
   id: string
   user_id: string
@@ -17,6 +80,8 @@ export interface Transaction {
   trade_date: string
   notes: string | null
   created_at: string
+  broker_id?: string | null
+  portfolio_owner_id?: string | null
   market?: string | null
   house_account?: string | null
   commission_amount?: number

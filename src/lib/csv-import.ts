@@ -230,8 +230,10 @@ export function rowFingerprint(
 export function toImportPayload(
   type: TransactionType,
   row: CsvImportRow,
+  tradeDateOverride?: string | null,
 ): CsvImportPayload {
   const fees = row.cvtWht + row.salesTax + row.cdcCharges + row.advanceTax
+  const tradeDate = tradeDateOverride || row.tradeDate
 
   return {
     symbol: row.symbol,
@@ -239,7 +241,7 @@ export function toImportPayload(
     quantity: row.quantity,
     price_per_share: row.rate,
     fees,
-    trade_date: row.tradeDate,
+    trade_date: tradeDate,
     market: row.market,
     house_account: row.houseAccount,
     commission_amount: row.commissionAmount,
@@ -252,7 +254,7 @@ export function toImportPayload(
     cdc_charges: row.cdcCharges,
     gross_amount: row.amount,
     source: 'csv',
-    row_fingerprint: rowFingerprint(type, row),
+    row_fingerprint: rowFingerprint(type, { ...row, tradeDate }),
   }
 }
 

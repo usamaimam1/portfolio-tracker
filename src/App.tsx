@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { CssBaseline, ThemeProvider } from '@mui/material'
 import { Layout } from './components/Layout'
 import { PortfolioProvider, usePortfolioContext } from './context/PortfolioContext'
 import { ComparePage } from './pages/ComparePage'
@@ -10,12 +11,21 @@ import { PortfolioPage } from './pages/PortfolioPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { TransactionsPage } from './pages/TransactionsPage'
-import { LoadingState } from './components/ui'
+import { BrokersPage } from './pages/BrokersPage'
+import { OwnersPage } from './pages/OwnersPage'
+import { Box, CircularProgress } from '@mui/material'
+import { appTheme } from './theme'
 
 function ProtectedRoutes() {
   const { user, authLoading } = usePortfolioContext()
 
-  if (authLoading) return <LoadingState />
+  if (authLoading) {
+    return (
+      <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
+        <CircularProgress />
+      </Box>
+    )
+  }
 
   if (!user) return <Navigate to="/login" replace />
 
@@ -25,6 +35,8 @@ function ProtectedRoutes() {
         <Route index element={<DashboardPage />} />
         <Route path="portfolio" element={<PortfolioPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
+        <Route path="brokers" element={<BrokersPage />} />
+        <Route path="owners" element={<OwnersPage />} />
         <Route path="compare" element={<ComparePage />} />
         <Route path="planner" element={<PlannerPage />} />
         <Route path="settings" element={<SettingsPage />} />
@@ -37,13 +49,16 @@ function ProtectedRoutes() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <PortfolioProvider>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/*" element={<ProtectedRoutes />} />
-        </Routes>
-      </PortfolioProvider>
-    </BrowserRouter>
+    <ThemeProvider theme={appTheme}>
+      <CssBaseline />
+      <BrowserRouter>
+        <PortfolioProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/*" element={<ProtectedRoutes />} />
+          </Routes>
+        </PortfolioProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   )
 }

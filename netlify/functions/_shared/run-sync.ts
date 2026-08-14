@@ -108,6 +108,39 @@ async function upsertPrices(supabase: SupabaseClient, priceRows: Record<string, 
   }
 }
 
+function karachiDate() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date())
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  return `${value.year}-${value.month}-${value.day}`
+}
+
+async function upsertPriceHistory(
+  supabase: SupabaseClient,
+  priceRows: Record<string, unknown>[],
+) {
+  const priceDate = karachiDate()
+  const historyRows = priceRows.map((row) => ({
+    symbol: row.symbol,
+    price_date: priceDate,
+    close_price: row.price,
+    source: 'psx_sync',
+    updated_at: row.updated_at,
+  }))
+
+  for (let i = 0; i < historyRows.length; i += INSERT_BATCH) {
+    const batch = historyRows.slice(i, i + INSERT_BATCH)
+    const { error: historyError } = await supabase
+      .from('stock_price_history')
+      .upsert(batch, { onConflict: 'symbol,price_date' })
+    if (historyError) throw new Error(historyError.message)
+  }
+}
+
 export async function runIndexSync(supabase: SupabaseClient, mode: SyncMode) {
   const indexes = indexesForMode(mode)
   const results: Record<string, number> = {}
@@ -130,6 +163,7 @@ export async function runIndexSync(supabase: SupabaseClient, mode: SyncMode) {
   const shariahSymbols = shariahSource.map((r) => normalizeSymbol(r.symbol))
   const priceRows = mergePriceRows(fetched, shariahSource)
   await upsertPrices(supabase, priceRows)
+  await upsertPriceHistory(supabase, priceRows)
   await refreshComplianceFlags(supabase, shariahSymbols)
 
   return {

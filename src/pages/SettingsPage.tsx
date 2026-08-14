@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Card, ErrorBanner, LoadingState } from '../components/ui'
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Stack,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { indexLabel } from '../lib/index-labels'
 import {
@@ -43,77 +55,75 @@ function CustomBucketSection({
   )
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium text-slate-300">Custom portfolio bucket</p>
-        <div className="flex gap-1">
-          {(['equal', 'custom'] as RestDistribution[]).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => onChange({ restDistribution: mode })}
-              className={`rounded px-2 py-1 text-xs capitalize ${
-                rule.restDistribution === mode
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-slate-700 text-slate-400'
-              }`}
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'grey.50' }}>
+      <Stack direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 1.5 }}>
+        <Typography variant="body2" fontWeight={500}>
+          Custom portfolio bucket
+        </Typography>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={rule.restDistribution}
+          onChange={(_, v) => v && onChange({ restDistribution: v as RestDistribution })}
+        >
+          <ToggleButton value="equal">Equal</ToggleButton>
+          <ToggleButton value="custom">Custom</ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
 
-      <p className="text-xs text-slate-500">
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
         Remaining {formatPct(100 - rule.topNBudgetPct, 0)} split across{' '}
-        <span className="text-slate-300">{metrics.symbolCount}</span> owned holding(s) outside top{' '}
-        {rule.topNCount} (includes off-index).
+        <Typography component="span" variant="caption" color="text.primary">
+          {metrics.symbolCount}
+        </Typography>{' '}
+        owned holding(s) outside top {rule.topNCount} (includes off-index).
         {metrics.symbolCount > 0 && rule.restDistribution === 'equal' && (
-          <span className="text-emerald-400">
+          <Typography component="span" variant="caption" color="success.main">
             {' '}
             → {metrics.equalWeightPct.toFixed(2)}% each
-          </span>
+          </Typography>
         )}
-      </p>
+      </Typography>
 
       {metrics.symbolCount === 0 ? (
-        <p className="text-xs text-slate-500">No custom holdings yet — add positions outside top N.</p>
+        <Typography variant="caption" color="text.secondary">
+          No custom holdings yet — add positions outside top N.
+        </Typography>
       ) : rule.restDistribution === 'custom' ? (
-        <div className="space-y-2">
+        <Stack spacing={1.5}>
           {metrics.symbols.map((symbol) => (
-            <label key={symbol} className="flex items-center gap-2 text-sm">
-              <span className="w-16 font-medium text-slate-300">{symbol}</span>
-              <input
+            <Stack key={symbol} direction="row" alignItems="center" spacing={1.5}>
+              <Typography variant="body2" fontWeight={600} sx={{ width: 64 }}>
+                {symbol}
+              </Typography>
+              <TextField
                 type="number"
-                min={0}
-                max={100}
-                step={0.1}
+                size="small"
+                inputProps={{ min: 0, max: 100, step: 0.1 }}
                 value={rule.customRestWeights[symbol] ?? 0}
                 onChange={(e) => setCustomWeight(symbol, Number(e.target.value))}
-                className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1"
+                sx={{ width: 96 }}
               />
-              <span className="text-slate-500">% of remainder</span>
-            </label>
+              <Typography variant="caption" color="text.secondary">
+                % of remainder
+              </Typography>
+            </Stack>
           ))}
-          <p
-            className={`text-xs ${Math.abs(customSum - 100) < 0.01 ? 'text-emerald-400' : 'text-amber-400'}`}
+          <Typography
+            variant="caption"
+            color={Math.abs(customSum - 100) < 0.01 ? 'success.main' : 'warning.main'}
           >
             Weights sum: {customSum.toFixed(1)}% (target 100%)
-          </p>
-        </div>
+          </Typography>
+        </Stack>
       ) : (
-        <div className="flex flex-wrap gap-1.5">
+        <Stack direction="row" flexWrap="wrap" gap={0.75}>
           {metrics.symbols.map((symbol) => (
-            <span
-              key={symbol}
-              className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-200"
-            >
-              {symbol}
-            </span>
+            <Chip key={symbol} size="small" label={symbol} color="warning" variant="outlined" />
           ))}
-        </div>
+        </Stack>
       )}
-    </div>
+    </Box>
   )
 }
 
@@ -142,61 +152,66 @@ function IndexRuleCard({
   const yourTopNWeight = portfolioTopNWeight(holdings, topNSymbols)
 
   return (
-    <Card title={indexLabel(indexCode)}>
-      <div className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span className="text-slate-400">Top N companies</span>
-            <input
+    <Card>
+      <CardContent>
+        <Typography variant="subtitle1" sx={{ mb: 2 }}>
+          {indexLabel(indexCode)}
+        </Typography>
+        <Stack spacing={2}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <TextField
+              label="Top N companies"
               type="number"
-              min={1}
-              max={30}
+              size="small"
+              fullWidth
+              inputProps={{ min: 1, max: 30 }}
               value={rule.topNCount}
               onChange={(e) => onChange({ topNCount: Number(e.target.value) })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
             />
-          </label>
-          <label className="block text-sm">
-            <span className="text-slate-400">Budget to top N (%)</span>
-            <input
+            <TextField
+              label="Budget to top N (%)"
               type="number"
-              min={0}
-              max={100}
+              size="small"
+              fullWidth
+              inputProps={{ min: 0, max: 100 }}
               value={rule.topNBudgetPct}
               onChange={(e) => onChange({ topNBudgetPct: Number(e.target.value) })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
             />
-          </label>
-        </div>
+          </Stack>
 
-        {constituents.length === 0 ? (
-          <p className="text-sm text-slate-500">Sync this index from Index Data to see weights.</p>
-        ) : (
-          <>
-            <div className="grid gap-3 rounded-lg bg-slate-950/60 p-3 sm:grid-cols-2">
-              <div>
-                <p className="text-xs text-slate-500">Top {rule.topNCount} index weight</p>
-                <p className="text-lg font-semibold text-emerald-400">
-                  {metrics.indexWeightPct.toFixed(2)}%
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Your portfolio in top {rule.topNCount}</p>
-                <p className="text-lg font-semibold text-slate-200">
-                  {yourTopNWeight.toFixed(2)}%
-                </p>
-              </div>
-            </div>
+          {constituents.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              Sync this index from Index Data to see weights.
+            </Typography>
+          ) : (
+            <>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <Box sx={{ flex: 1, p: 2, bgcolor: 'grey.50', borderRadius: 1 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Top {rule.topNCount} index weight
+                  </Typography>
+                  <Typography variant="h6" color="success.main">
+                    {metrics.indexWeightPct.toFixed(2)}%
+                  </Typography>
+                </Box>
+                <Box sx={{ flex: 1, p: 2, bgcolor: 'grey.50', borderRadius: 1 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Your portfolio in top {rule.topNCount}
+                  </Typography>
+                  <Typography variant="h6">{yourTopNWeight.toFixed(2)}%</Typography>
+                </Box>
+              </Stack>
 
-            <CustomBucketSection
-              rule={rule}
-              holdings={holdings}
-              topNSymbols={topNSymbols}
-              onChange={onChange}
-            />
-          </>
-        )}
-      </div>
+              <CustomBucketSection
+                rule={rule}
+                holdings={holdings}
+                topNSymbols={topNSymbols}
+                onChange={onChange}
+              />
+            </>
+          )}
+        </Stack>
+      </CardContent>
     </Card>
   )
 }
@@ -240,81 +255,82 @@ export function SettingsPage() {
     setSaved(true)
   }
 
-  if (loading) return <LoadingState />
+  if (loading) return <Typography color="text.secondary">Loading…</Typography>
 
   const primaryRule = draft.rules[draft.primaryIndex]
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Settings</h2>
-          <p className="text-sm text-slate-400">
+    <Stack spacing={3}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2}>
+        <Box>
+          <Typography variant="h5">Settings</Typography>
+          <Typography variant="body2" color="text.secondary">
             Top N gets a budget share; the remainder goes to your other holdings (including
             off-index).
-          </p>
-        </div>
-        <button
-          onClick={handleSave}
-          disabled={settingsSaving}
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50"
-        >
+          </Typography>
+        </Box>
+        <Button variant="contained" disabled={settingsSaving} onClick={handleSave}>
           {settingsSaving ? 'Saving…' : 'Save settings'}
-        </button>
-      </div>
+        </Button>
+      </Stack>
 
-      {saveError && <ErrorBanner message={saveError} />}
+      {saveError && <Alert severity="error">{saveError}</Alert>}
       {saved && (
-        <p className="text-sm text-emerald-400">Settings saved. Planner will use the new rules.</p>
+        <Alert severity="success">Settings saved. Planner will use the new rules.</Alert>
       )}
 
-      <Card title="Primary index (planner target)">
-        <div className="flex flex-wrap gap-2">
-          {BENCHMARK_INDEXES.map((code) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => {
-                setDraft((prev) => ({ ...prev, primaryIndex: code }))
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 2 }}>
+            Primary index (planner target)
+          </Typography>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={draft.primaryIndex}
+            onChange={(_, v) => {
+              if (v) {
+                setDraft((prev) => ({ ...prev, primaryIndex: v as BenchmarkIndex }))
                 setSaved(false)
-              }}
-              className={`rounded-lg px-4 py-2 text-sm ${
-                draft.primaryIndex === code
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-slate-700 text-slate-400 hover:bg-slate-800'
-              }`}
-            >
-              {indexLabel(code)}
-            </button>
-          ))}
-        </div>
-        <p className="mt-3 text-sm text-slate-400">
-          {formatPct(primaryRule.topNBudgetPct, 0)} to top {primaryRule.topNCount} ·{' '}
-          {formatPct(100 - primaryRule.topNBudgetPct, 0)} to custom holdings (
-          {computeCustomBucketMetrics(
-            holdings,
-            primaryRule,
-            getTopNSymbolsFromConstituents(
-              constituentsByIndex[draft.primaryIndex],
-              primaryRule.topNCount,
-            ),
-          ).symbolCount}{' '}
-          symbols)
-        </p>
+              }
+            }}
+            sx={{ mb: 2 }}
+          >
+            {BENCHMARK_INDEXES.map((code) => (
+              <ToggleButton key={code} value={code}>
+                {indexLabel(code)}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <Typography variant="body2" color="text.secondary">
+            {formatPct(primaryRule.topNBudgetPct, 0)} to top {primaryRule.topNCount} ·{' '}
+            {formatPct(100 - primaryRule.topNBudgetPct, 0)} to custom holdings (
+            {computeCustomBucketMetrics(
+              holdings,
+              primaryRule,
+              getTopNSymbolsFromConstituents(
+                constituentsByIndex[draft.primaryIndex],
+                primaryRule.topNCount,
+              ),
+            ).symbolCount}{' '}
+            symbols)
+          </Typography>
+        </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2}>
         {BENCHMARK_INDEXES.map((code) => (
-          <IndexRuleCard
-            key={code}
-            indexCode={code}
-            rule={draft.rules[code]}
-            constituents={constituentsByIndex[code]}
-            holdings={holdings}
-            onChange={(patch) => updateRule(code, patch)}
-          />
+          <Box key={code} sx={{ flex: 1 }}>
+            <IndexRuleCard
+              indexCode={code}
+              rule={draft.rules[code]}
+              constituents={constituentsByIndex[code]}
+              holdings={holdings}
+              onChange={(patch) => updateRule(code, patch)}
+            />
+          </Box>
         ))}
-      </div>
-    </div>
+      </Stack>
+    </Stack>
   )
 }

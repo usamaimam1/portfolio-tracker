@@ -1,7 +1,25 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { SortableTh } from '../components/SortableTh'
-import { Card, LoadingState } from '../components/ui'
+import { Link as RouterLink } from 'react-router-dom'
+import {
+  Box,
+  Card,
+  CardContent,
+  Checkbox,
+  FormControl,
+  FormControlLabel,
+  InputLabel,
+  Link,
+  MenuItem,
+  Select,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { useTableSort } from '../hooks/useTableSort'
 import { indexLabel } from '../lib/index-labels'
@@ -11,19 +29,19 @@ import type { ShareBuySuggestion } from '../types'
 
 type BuySortKey = 'symbol' | 'shares' | 'price' | 'cost' | 'driftAfter' | 'bucket'
 
-const buyAccessors: Record<BuySortKey, (s: ShareBuySuggestion & { bucket: string }) => string | number> = {
-  symbol: (s) => s.symbol,
-  shares: (s) => s.shares,
-  price: (s) => s.pricePerShare,
-  cost: (s) => s.totalCost,
-  driftAfter: (s) => s.driftAfter,
-  bucket: (s) => s.bucket,
-}
-
 export function PlannerPage() {
-  const { loading, suggestInvest, portfolioSettings, primaryComparison } = usePortfolioContext()
+  const {
+    loading,
+    suggestInvest,
+    portfolioSettings,
+    primaryComparison,
+    brokers,
+    portfolioOwners,
+  } = usePortfolioContext()
   const [investAmount, setInvestAmount] = useState(50000)
   const [includeCustomHoldings, setIncludeCustomHoldings] = useState(false)
+  const [brokerId, setBrokerId] = useState('')
+  const [ownerId, setOwnerId] = useState('')
   const buyPlan = suggestInvest(investAmount, includeCustomHoldings)
   const buySort = useTableSort<BuySortKey>('cost', 'desc')
   const constraints = getPlannerConstraints(portfolioSettings)
@@ -42,162 +60,201 @@ export function PlannerPage() {
     [buyPlan.suggestions, customSymbolSet],
   )
 
+  const accessors: Record<BuySortKey, (s: ShareBuySuggestion & { bucket: string }) => string | number> = {
+    symbol: (s) => s.symbol,
+    shares: (s) => s.shares,
+    price: (s) => s.pricePerShare,
+    cost: (s) => s.totalCost,
+    driftAfter: (s) => s.driftAfter,
+    bucket: (s) => s.bucket,
+  }
+
   const sortedBuys = useMemo(
-    () => buySort.sort(enrichedBuys, buyAccessors),
+    () => buySort.sort(enrichedBuys, accessors),
     [enrichedBuys, buySort.sort],
   )
 
-  if (loading) return <LoadingState />
+  const th = (label: string, key: BuySortKey, align: 'left' | 'right' = 'left') => (
+    <TableCell
+      align={align}
+      onClick={() => buySort.toggle(key)}
+      sx={{ cursor: 'pointer' }}
+    >
+      {label}
+      {buySort.sortKey === key ? (buySort.sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+    </TableCell>
+  )
+
+  if (loading) return <Typography color="text.secondary">Loading…</Typography>
+
+  const selectedBroker = brokers.find((b) => b.id === brokerId)
+  const selectedOwner = portfolioOwners.find((o) => o.id === ownerId)
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold">Investment planner</h2>
-        <p className="text-sm text-slate-400">
-          Allocate toward underweight {indexLabel(portfolioSettings.primaryIndex)} stocks — whole
-          shares, Shariah-compliant.{' '}
-          <Link to="/settings" className="text-emerald-400 hover:underline">
+    <Stack spacing={3}>
+      <Box>
+        <Typography variant="h5">Investment planner</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Allocate toward underweight {indexLabel(portfolioSettings.primaryIndex)} stocks.{' '}
+          <Link component={RouterLink} to="/settings">
             Adjust rules in Settings
           </Link>
           .
-        </p>
-      </div>
+        </Typography>
+      </Box>
+
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+            Execution context
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <FormControl fullWidth size="small">
+              <InputLabel>Broker</InputLabel>
+              <Select
+                label="Broker"
+                value={brokerId}
+                onChange={(e) => setBrokerId(e.target.value)}
+              >
+                <MenuItem value="">Select broker…</MenuItem>
+                {brokers.filter((b) => b.is_active).map((b) => (
+                  <MenuItem key={b.id} value={b.id}>
+                    {b.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth size="small">
+              <InputLabel>Portfolio owner</InputLabel>
+              <Select
+                label="Portfolio owner"
+                value={ownerId}
+                onChange={(e) => setOwnerId(e.target.value)}
+              >
+                <MenuItem value="">Select owner…</MenuItem>
+                {portfolioOwners.filter((o) => o.is_active).map((o) => (
+                  <MenuItem key={o.id} value={o.id}>
+                    {o.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+            Plan for {selectedOwner?.name ?? 'unassigned owner'} via{' '}
+            {selectedBroker?.name ?? 'unassigned broker'}. Use these when logging the resulting
+            trades.
+          </Typography>
+        </CardContent>
+      </Card>
 
       {buyPlan.topNMetrics && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Card title="Top N rule">
-            <p className="text-lg font-semibold text-slate-200">
-              Top {buyPlan.topNMetrics.topNCount} · {buyPlan.topNMetrics.topNBudgetPct}%
-            </p>
-          </Card>
-          <Card title="Index concentration">
-            <p className="text-lg font-semibold text-emerald-400">
-              {buyPlan.topNMetrics.indexTopNWeightPct.toFixed(1)}%
-            </p>
-          </Card>
-          <Card title="Your portfolio">
-            <p className="text-lg font-semibold text-slate-200">
-              {buyPlan.topNMetrics.portfolioTopNWeightPct.toFixed(1)}%
-            </p>
-          </Card>
-          <Card title="This plan">
-            <p className="text-lg font-semibold text-amber-400">
-              {buyPlan.topNMetrics.plannedTopNSpendPct.toFixed(1)}%
-            </p>
-            <p className="mt-1 text-xs text-slate-500">Spend to top N</p>
-          </Card>
-        </div>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+          {[
+            [
+              'Top N rule',
+              `Top ${buyPlan.topNMetrics.topNCount} · ${buyPlan.topNMetrics.topNBudgetPct}%`,
+            ],
+            ['Index concentration', `${buyPlan.topNMetrics.indexTopNWeightPct.toFixed(1)}%`],
+            ['Your portfolio', `${buyPlan.topNMetrics.portfolioTopNWeightPct.toFixed(1)}%`],
+            ['This plan (top N)', `${buyPlan.topNMetrics.plannedTopNSpendPct.toFixed(1)}%`],
+          ].map(([title, value]) => (
+            <Card key={title} sx={{ flex: 1 }}>
+              <CardContent>
+                <Typography variant="overline" color="text.secondary">
+                  {title}
+                </Typography>
+                <Typography variant="h6">{value}</Typography>
+              </CardContent>
+            </Card>
+          ))}
+        </Stack>
       )}
 
-      {buyPlan.customMetrics && (
-        <Card title="Custom portfolio bucket">
-          <p className="text-sm text-slate-400">
-            Remainder budget: {buyPlan.customMetrics.restBudgetPct}% across{' '}
-            {buyPlan.customMetrics.symbolCount} holding(s).
-            {includeCustomHoldings ? (
-              <span className="text-emerald-400">
-                {' '}
-                Planned custom spend: {buyPlan.customMetrics.plannedCustomSpendPct.toFixed(1)}%
-              </span>
-            ) : (
-              <span className="text-slate-500"> Enable the toggle below to include in this plan.</span>
-            )}
-          </p>
-        </Card>
-      )}
-
-      <Card title={`Invest this month (${indexLabel(portfolioSettings.primaryIndex)} · whole shares)`}>
-        <div className="space-y-4">
-          <label className="block text-sm text-slate-400">
-            Budget (PKR)
-            <input
+      <Card>
+        <CardContent>
+          <Stack spacing={2}>
+            <TextField
+              label="Budget (PKR)"
               type="number"
-              min={0}
-              step={1000}
               value={investAmount}
               onChange={(e) => setInvestAmount(Number(e.target.value))}
-              className="mt-1 w-full max-w-xs rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+              sx={{ maxWidth: 280 }}
             />
-          </label>
-
-          <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
-            <input
-              type="checkbox"
-              checked={includeCustomHoldings}
-              onChange={(e) => setIncludeCustomHoldings(e.target.checked)}
-              className="rounded border-slate-600"
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={includeCustomHoldings}
+                  onChange={(e) => setIncludeCustomHoldings(e.target.checked)}
+                />
+              }
+              label={`Include custom portfolio holdings (${100 - constraints.topNBudgetPct}% remainder)`}
             />
-            Include custom portfolio holdings ({100 - constraints.topNBudgetPct}% remainder bucket)
-          </label>
-        </div>
+          </Stack>
 
-        {buyPlan.suggestions.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-400">
-            {buyPlan.message ?? 'Sync indexes and add holdings to get suggestions.'}
-          </p>
-        ) : (
-          <div className="mt-4 space-y-4">
-            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-950/60 p-3 text-center text-sm sm:max-w-md">
-              <div>
-                <p className="text-slate-500">Spend</p>
-                <p className="font-medium text-emerald-400">{formatPkr(buyPlan.totalSpend)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Leftover</p>
-                <p className="font-medium text-amber-400">{formatPkr(buyPlan.leftover)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Orders</p>
-                <p className="font-medium">{buyPlan.suggestions.length}</p>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] text-sm">
-                <thead>
-                  <tr className="text-left text-slate-500">
-                    <SortableTh label="Buy" sortKey="symbol" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} />
-                    <SortableTh label="Bucket" sortKey="bucket" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} />
-                    <SortableTh label="Shares" sortKey="shares" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} align="right" />
-                    <SortableTh label="Price" sortKey="price" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} align="right" />
-                    <SortableTh label="Cost" sortKey="cost" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} align="right" />
-                    <SortableTh label="Drift after" sortKey="driftAfter" activeKey={buySort.sortKey} sortDir={buySort.sortDir} onSort={buySort.toggle} align="right" />
-                  </tr>
-                </thead>
-                <tbody>
+          {buyPlan.suggestions.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              {buyPlan.message ?? 'Sync indexes and add holdings to get suggestions.'}
+            </Typography>
+          ) : (
+            <Box sx={{ mt: 2 }}>
+              <Stack direction="row" spacing={3} sx={{ mb: 2 }}>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Spend
+                  </Typography>
+                  <Typography color="success.main" fontWeight={600}>
+                    {formatPkr(buyPlan.totalSpend)}
+                  </Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Leftover
+                  </Typography>
+                  <Typography fontWeight={600}>{formatPkr(buyPlan.leftover)}</Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Orders
+                  </Typography>
+                  <Typography fontWeight={600}>{buyPlan.suggestions.length}</Typography>
+                </Box>
+              </Stack>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    {th('Buy', 'symbol')}
+                    {th('Bucket', 'bucket')}
+                    {th('Shares', 'shares', 'right')}
+                    {th('Price', 'price', 'right')}
+                    {th('Cost', 'cost', 'right')}
+                    {th('Drift after', 'driftAfter', 'right')}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
                   {sortedBuys.map((s) => (
-                    <tr key={s.symbol} className="border-t border-slate-800">
-                      <td className="py-2">
-                        <span className="font-medium">{s.symbol}</span>
-                        <span className="ml-1 text-slate-500">{s.name}</span>
-                      </td>
-                      <td className="py-2">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-xs ${
-                            s.bucket === 'Custom'
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-emerald-500/20 text-emerald-300'
-                          }`}
-                        >
-                          {s.bucket}
-                        </span>
-                      </td>
-                      <td className="py-2 text-right font-medium text-emerald-300">
-                        {formatQty(s.shares)}
-                      </td>
-                      <td className="py-2 text-right text-slate-400">
-                        {formatPrice(s.pricePerShare)}
-                      </td>
-                      <td className="py-2 text-right">{formatPkr(s.totalCost)}</td>
-                      <td className="py-2 text-right">{formatPct(s.driftAfter)}</td>
-                    </tr>
+                    <TableRow key={s.symbol} hover>
+                      <TableCell>
+                        <Typography fontWeight={600} component="span">
+                          {s.symbol}
+                        </Typography>{' '}
+                        <Typography component="span" color="text.secondary" variant="body2">
+                          {s.name}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>{s.bucket}</TableCell>
+                      <TableCell align="right">{formatQty(s.shares)}</TableCell>
+                      <TableCell align="right">{formatPrice(s.pricePerShare)}</TableCell>
+                      <TableCell align="right">{formatPkr(s.totalCost)}</TableCell>
+                      <TableCell align="right">{formatPct(s.driftAfter)}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+                </TableBody>
+              </Table>
+            </Box>
+          )}
+        </CardContent>
       </Card>
-    </div>
+    </Stack>
   )
 }

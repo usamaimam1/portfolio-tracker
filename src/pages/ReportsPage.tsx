@@ -1,5 +1,13 @@
 import { useMemo } from 'react'
-import { Card, EmptyState, LoadingState } from '../components/ui'
+import {
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Stack,
+  Typography,
+} from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import {
   downloadBlob,
@@ -37,56 +45,65 @@ function SnapshotCard({ snap }: { snap: PortfolioDailySnapshot }) {
   }
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium text-slate-200">
-          {snap.snapshot_date} · <span className="capitalize">{snap.session}</span>
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={downloadHoldingsCsv}
-            className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
-          >
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={downloadJson}
-            className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
-          >
-            JSON
-          </button>
-        </div>
-      </div>
-      <p className="mt-1 text-xs text-slate-500">{new Date(snap.created_at).toLocaleString()}</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <div>
-          <p className="text-xs text-slate-500">Value</p>
-          <p className="text-lg font-semibold text-emerald-400">{formatPkr(Number(snap.total_value))}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500">Unrealized P&amp;L</p>
-          <p className="text-lg font-semibold">{formatPkr(Number(snap.unrealized_pnl))}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500">Holdings</p>
-          <p className="text-lg font-semibold">{holdings.length}</p>
-        </div>
-      </div>
-      {holdings.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1">
-          {holdings.slice(0, 8).map((h) => (
-            <span key={h.symbol} className="rounded bg-slate-900 px-2 py-0.5 text-xs text-slate-400">
-              {h.symbol} {h.weight_pct?.toFixed?.(1) ?? 0}%
-            </span>
-          ))}
-          {holdings.length > 8 && (
-            <span className="text-xs text-slate-500">+{holdings.length - 8} more</span>
-          )}
-        </div>
-      )}
-    </div>
+    <Card variant="outlined">
+      <CardContent>
+        <Stack direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}>
+          <Typography variant="body2" fontWeight={600}>
+            {snap.snapshot_date} · <Typography component="span" variant="body2" sx={{ textTransform: 'capitalize' }}>{snap.session}</Typography>
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button size="small" variant="outlined" onClick={downloadHoldingsCsv}>
+              CSV
+            </Button>
+            <Button size="small" variant="outlined" onClick={downloadJson}>
+              JSON
+            </Button>
+          </Stack>
+        </Stack>
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+          {new Date(snap.created_at).toLocaleString()}
+        </Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }}>
+          <Box sx={{ flex: 1 }}>
+            <Typography variant="caption" color="text.secondary">
+              Value
+            </Typography>
+            <Typography variant="h6" color="success.main">
+              {formatPkr(Number(snap.total_value))}
+            </Typography>
+          </Box>
+          <Box sx={{ flex: 1 }}>
+            <Typography variant="caption" color="text.secondary">
+              Unrealized P&L
+            </Typography>
+            <Typography variant="h6">{formatPkr(Number(snap.unrealized_pnl))}</Typography>
+          </Box>
+          <Box sx={{ flex: 1 }}>
+            <Typography variant="caption" color="text.secondary">
+              Holdings
+            </Typography>
+            <Typography variant="h6">{holdings.length}</Typography>
+          </Box>
+        </Stack>
+        {holdings.length > 0 && (
+          <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 2 }}>
+            {holdings.slice(0, 8).map((h) => (
+              <Chip
+                key={h.symbol}
+                size="small"
+                label={`${h.symbol} ${h.weight_pct?.toFixed?.(1) ?? 0}%`}
+                variant="outlined"
+              />
+            ))}
+            {holdings.length > 8 && (
+              <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                +{holdings.length - 8} more
+              </Typography>
+            )}
+          </Stack>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -143,91 +160,107 @@ export function ReportsPage() {
     )
   }
 
-  if (loading) return <LoadingState />
+  if (loading) return <Typography color="text.secondary">Loading…</Typography>
 
   const lastClose = syncRuns.find((r) => r.session === 'close' && r.status === 'success')
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">Daily reports</h2>
-          <p className="text-sm text-slate-400">
-            Open/close snapshots from scheduled sync. Download CSV or JSON anytime.
-          </p>
-        </div>
-      </div>
+    <Stack spacing={3}>
+      <Box>
+        <Typography variant="h5">Daily reports</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Open/close snapshots from scheduled sync. Download CSV or JSON anytime.
+        </Typography>
+      </Box>
 
-      <Card title="Download reports">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={downloadCurrentPortfolio}
-            disabled={holdings.length === 0}
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50"
-          >
-            Current portfolio (CSV)
-          </button>
-          <button
-            type="button"
-            onClick={downloadSummary}
-            disabled={snapshots.length === 0}
-            className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-          >
-            All snapshots summary (CSV)
-          </button>
-          <button
-            type="button"
-            onClick={downloadAllHoldings}
-            disabled={snapshots.length === 0}
-            className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-          >
-            All snapshot holdings (CSV)
-          </button>
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Current portfolio uses live holdings and prices. Snapshot exports use data captured at
-          market open/close after PSX sync.
-        </p>
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 2 }}>
+            Download reports
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            <Button
+              variant="contained"
+              disabled={holdings.length === 0}
+              onClick={downloadCurrentPortfolio}
+            >
+              Current portfolio (CSV)
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={snapshots.length === 0}
+              onClick={downloadSummary}
+            >
+              All snapshots summary (CSV)
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={snapshots.length === 0}
+              onClick={downloadAllHoldings}
+            >
+              All snapshot holdings (CSV)
+            </Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 2 }}>
+            Current portfolio uses live holdings and prices. Snapshot exports use data captured at
+            market open/close after PSX sync.
+          </Typography>
+        </CardContent>
       </Card>
 
-      <Card title="Scheduled sync status">
-        {lastClose ? (
-          <p className="text-sm text-slate-300">
-            Last close sync:{' '}
-            {new Date(lastClose.finished_at ?? lastClose.started_at).toLocaleString()}
-            {lastClose.counts && (
-              <span className="text-slate-500">
-                {' '}
-                · {Object.entries(lastClose.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}
-              </span>
-            )}
-          </p>
-        ) : (
-          <EmptyState message="No scheduled close sync recorded yet. Use Current portfolio to export now." />
-        )}
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 1 }}>
+            Scheduled sync status
+          </Typography>
+          {lastClose ? (
+            <Typography variant="body2">
+              Last close sync:{' '}
+              {new Date(lastClose.finished_at ?? lastClose.started_at).toLocaleString()}
+              {lastClose.counts && (
+                <Typography component="span" variant="body2" color="text.secondary">
+                  {' '}
+                  · {Object.entries(lastClose.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}
+                </Typography>
+              )}
+            </Typography>
+          ) : (
+            <Typography variant="body2" color="text.secondary">
+              No scheduled close sync recorded yet. Use Current portfolio to export now.
+            </Typography>
+          )}
+        </CardContent>
       </Card>
 
-      <Card title="Snapshot history">
-        {byDate.length === 0 ? (
-          <EmptyState message="No snapshots yet. Download your current portfolio above, or wait for scheduled open/close sync." />
-        ) : (
-          <div className="space-y-3">
-            {byDate.map(([date, snaps]) => (
-              <div key={date}>
-                <p className="mb-2 text-sm font-medium text-slate-400">{date}</p>
-                <div className="space-y-2">
-                  {snaps
-                    .sort((a, b) => a.session.localeCompare(b.session))
-                    .map((snap) => (
-                      <SnapshotCard key={snap.id} snap={snap} />
-                    ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 2 }}>
+            Snapshot history
+          </Typography>
+          {byDate.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              No snapshots yet. Download your current portfolio above, or wait for scheduled open/close sync.
+            </Typography>
+          ) : (
+            <Stack spacing={2}>
+              {byDate.map(([date, snaps]) => (
+                <Box key={date}>
+                  <Typography variant="body2" fontWeight={500} color="text.secondary" sx={{ mb: 1 }}>
+                    {date}
+                  </Typography>
+                  <Stack spacing={1}>
+                    {snaps
+                      .sort((a, b) => a.session.localeCompare(b.session))
+                      .map((snap) => (
+                        <SnapshotCard key={snap.id} snap={snap} />
+                      ))}
+                  </Stack>
+                </Box>
+              ))}
+            </Stack>
+          )}
+        </CardContent>
       </Card>
-    </div>
+    </Stack>
   )
 }

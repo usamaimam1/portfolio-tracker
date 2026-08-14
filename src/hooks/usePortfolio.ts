@@ -27,10 +27,15 @@ import {
 } from '../lib/portfolio'
 import type {
   BenchmarkIndex,
+  Broker,
   ComparisonRow,
   ComplianceSummary,
+  Dividend,
+  HoldingAllocation,
+  HoldingSector,
   IndexConstituent,
   IndexSync,
+  PortfolioOwner,
   PortfolioSummary,
   StockPrice,
   SyncMode,
@@ -148,6 +153,11 @@ export function usePortfolio(userId: string | undefined) {
   const [snapshots, setSnapshots] = useState<PortfolioDailySnapshot[]>([])
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([])
   const [reportSettings, setReportSettings] = useState<UserReportSettings | null>(null)
+  const [brokers, setBrokers] = useState<Broker[]>([])
+  const [portfolioOwners, setPortfolioOwners] = useState<PortfolioOwner[]>([])
+  const [holdingAllocations, setHoldingAllocations] = useState<HoldingAllocation[]>([])
+  const [holdingSectors, setHoldingSectors] = useState<HoldingSector[]>([])
+  const [dividends, setDividends] = useState<Dividend[]>([])
   const [error, setError] = useState<string | null>(null)
 
   const priceMap = useMemo(() => buildPriceMap(prices), [prices])
@@ -232,7 +242,24 @@ export function usePortfolio(userId: string | undefined) {
     setLoading(true)
     setError(null)
 
-    const [txRes, priceRes, syncRes, kmi30Rows, kse100Rows, benchmarkSymbolSet, shariahSymbolSet, settings, snapshotRes, syncRunRes, reportRes] =
+    const [
+      txRes,
+      priceRes,
+      syncRes,
+      kmi30Rows,
+      kse100Rows,
+      benchmarkSymbolSet,
+      shariahSymbolSet,
+      settings,
+      snapshotRes,
+      syncRunRes,
+      reportRes,
+      brokersRes,
+      ownersRes,
+      allocationsRes,
+      sectorsRes,
+      dividendsRes,
+    ] =
       await Promise.all([
       supabase
         .from('transactions')
@@ -258,6 +285,15 @@ export function usePortfolio(userId: string | undefined) {
         .limit(30),
       supabase.from('sync_runs').select('*').order('started_at', { ascending: false }).limit(10),
       supabase.from('user_report_settings').select('*').eq('user_id', userId).maybeSingle(),
+      supabase.from('brokers').select('*').eq('user_id', userId).order('name'),
+      supabase.from('portfolio_owners').select('*').eq('user_id', userId).order('name'),
+      supabase.from('holding_allocations').select('*').eq('user_id', userId).order('symbol'),
+      supabase.from('holding_sectors').select('*').eq('user_id', userId).order('symbol'),
+      supabase
+        .from('dividends')
+        .select('*')
+        .eq('user_id', userId)
+        .order('payment_date', { ascending: false }),
     ])
 
     if (txRes.error) setError(txRes.error.message)
@@ -279,6 +315,11 @@ export function usePortfolio(userId: string | undefined) {
     setSnapshots((snapshotRes.data as PortfolioDailySnapshot[]) ?? [])
     setSyncRuns((syncRunRes.data as SyncRun[]) ?? [])
     setReportSettings((reportRes.data as UserReportSettings) ?? null)
+    setBrokers((brokersRes.data as Broker[]) ?? [])
+    setPortfolioOwners((ownersRes.data as PortfolioOwner[]) ?? [])
+    setHoldingAllocations((allocationsRes.data as HoldingAllocation[]) ?? [])
+    setHoldingSectors((sectorsRes.data as HoldingSector[]) ?? [])
+    setDividends((dividendsRes.data as Dividend[]) ?? [])
     await loadBenchmark(benchmark)
     setLoading(false)
   }, [userId, benchmark, loadBenchmark])
@@ -307,10 +348,20 @@ export function usePortfolio(userId: string | undefined) {
     fileText: string,
     type: Transaction['type'],
     filename?: string,
+    options?: {
+      brokerId?: string | null
+      portfolioOwnerId?: string | null
+      tradeDate?: string | null
+    },
   ) => {
     if (!userId) return { error: 'Not signed in', imported: 0, skipped: false }
 
-    const contentHash = await hashFileContent(`${type}\n${fileText}`)
+    const tradeDate = options?.tradeDate?.trim() || null
+    if (!tradeDate) {
+      return { error: 'Select the trade date for this CSV import.', imported: 0, skipped: false }
+    }
+
+    const contentHash = await hashFileContent(`${type}\n${tradeDate}\n${fileText}`)
     const { data: existingBatch } = await supabase
       .from('transaction_import_batches')
       .select('id')
@@ -323,7 +374,7 @@ export function usePortfolio(userId: string | undefined) {
         error: null,
         imported: 0,
         skipped: true,
-        message: 'This report was already imported.',
+        message: 'This report was already imported for that trade date.',
       }
     }
 
@@ -332,7 +383,9 @@ export function usePortfolio(userId: string | undefined) {
       return { error: parsed.errors.map((e) => `Row ${e.row}: ${e.message}`).join('; '), imported: 0, skipped: false }
     }
 
-    const payloads: CsvImportPayload[] = parsed.rows.map((row) => toImportPayload(type, row))
+    const payloads: CsvImportPayload[] = parsed.rows.map((row) =>
+      toImportPayload(type, row, tradeDate),
+    )
 
     const { data: batch, error: batchError } = await supabase
       .from('transaction_import_batches')
@@ -358,6 +411,8 @@ export function usePortfolio(userId: string | undefined) {
       user_id: userId,
       import_batch_id: batch.id,
       notes: null,
+      broker_id: options?.brokerId ?? null,
+      portfolio_owner_id: options?.portfolioOwnerId ?? null,
     }))
 
     const { error: insertError } = await supabase.from('transactions').insert(rows)
@@ -375,7 +430,7 @@ export function usePortfolio(userId: string | undefined) {
       error: parsed.errors.length > 0 ? parsed.errors.map((e) => `Row ${e.row}: ${e.message}`).join('; ') : null,
       imported: rows.length,
       skipped: false,
-      message: `Imported ${rows.length} ${type} transaction(s).`,
+      message: `Imported ${rows.length} ${type} transaction(s) dated ${tradeDate}.`,
     }
   }
 
@@ -408,6 +463,153 @@ export function usePortfolio(userId: string | undefined) {
 
   const deleteTransaction = async (id: string) => {
     const { error: deleteError } = await supabase.from('transactions').delete().eq('id', id)
+    if (!deleteError) await refresh()
+    return { error: deleteError?.message ?? null }
+  }
+
+  const updateTransaction = async (
+    id: string,
+    patch: Partial<Omit<Transaction, 'id' | 'user_id' | 'created_at'>>,
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+    const payload = {
+      ...patch,
+      ...(patch.symbol ? { symbol: normalizeSymbol(patch.symbol) } : {}),
+    }
+    const { error: updateError } = await supabase
+      .from('transactions')
+      .update(payload)
+      .eq('id', id)
+      .eq('user_id', userId)
+    if (!updateError) await refresh()
+    return { error: updateError?.message ?? null }
+  }
+
+  const upsertBroker = async (
+    input: Partial<Broker> & { name: string },
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+    const row = {
+      user_id: userId,
+      name: input.name.trim(),
+      account_number: input.account_number ?? null,
+      notes: input.notes ?? null,
+      is_active: input.is_active ?? true,
+      ...(input.id ? { id: input.id } : {}),
+    }
+    const { error: upsertError } = await supabase.from('brokers').upsert(row)
+    if (!upsertError) await refresh()
+    return { error: upsertError?.message ?? null }
+  }
+
+  const deleteBroker = async (id: string) => {
+    const { error: deleteError } = await supabase.from('brokers').delete().eq('id', id)
+    if (!deleteError) await refresh()
+    return { error: deleteError?.message ?? null }
+  }
+
+  const upsertPortfolioOwner = async (
+    input: Partial<PortfolioOwner> & { name: string },
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+    const row = {
+      user_id: userId,
+      name: input.name.trim(),
+      relationship: input.relationship ?? null,
+      notes: input.notes ?? null,
+      is_active: input.is_active ?? true,
+      ...(input.id ? { id: input.id } : {}),
+    }
+    const { error: upsertError } = await supabase.from('portfolio_owners').upsert(row)
+    if (!upsertError) await refresh()
+    return { error: upsertError?.message ?? null }
+  }
+
+  const deletePortfolioOwner = async (id: string) => {
+    const { error: deleteError } = await supabase.from('portfolio_owners').delete().eq('id', id)
+    if (!deleteError) await refresh()
+    return { error: deleteError?.message ?? null }
+  }
+
+  const saveHoldingAllocations = async (
+    symbol: string,
+    allocations: Array<{
+      broker_id: string
+      portfolio_owner_id: string
+      quantity: number
+    }>,
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+
+    const { error: rpcError } = await supabase.rpc('replace_holding_allocations', {
+      p_symbol: normalizeSymbol(symbol),
+      p_allocations: allocations,
+    })
+
+    if (!rpcError) await refresh()
+    return { error: rpcError?.message ?? null }
+  }
+
+  const setHoldingSector = async (symbol: string, sector: string | null) => {
+    if (!userId) return { error: 'Not signed in' }
+    const normalized = normalizeSymbol(symbol)
+
+    if (!sector) {
+      const { error: deleteError } = await supabase
+        .from('holding_sectors')
+        .delete()
+        .eq('user_id', userId)
+        .eq('symbol', normalized)
+      if (!deleteError) await refresh()
+      return { error: deleteError?.message ?? null }
+    }
+
+    const { error: upsertError } = await supabase.from('holding_sectors').upsert(
+      {
+        user_id: userId,
+        symbol: normalized,
+        sector,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,symbol' },
+    )
+    if (!upsertError) await refresh()
+    return { error: upsertError?.message ?? null }
+  }
+
+  const addDividend = async (
+    input: Omit<Dividend, 'id' | 'user_id' | 'created_at'>,
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+    const { error: insertError } = await supabase.from('dividends').insert({
+      ...input,
+      user_id: userId,
+      symbol: normalizeSymbol(input.symbol),
+    })
+    if (!insertError) await refresh()
+    return { error: insertError?.message ?? null }
+  }
+
+  const updateDividend = async (
+    id: string,
+    patch: Partial<Omit<Dividend, 'id' | 'user_id' | 'created_at'>>,
+  ) => {
+    if (!userId) return { error: 'Not signed in' }
+    const payload = {
+      ...patch,
+      ...(patch.symbol ? { symbol: normalizeSymbol(patch.symbol) } : {}),
+    }
+    const { error: updateError } = await supabase
+      .from('dividends')
+      .update(payload)
+      .eq('id', id)
+      .eq('user_id', userId)
+    if (!updateError) await refresh()
+    return { error: updateError?.message ?? null }
+  }
+
+  const deleteDividend = async (id: string) => {
+    const { error: deleteError } = await supabase.from('dividends').delete().eq('id', id)
     if (!deleteError) await refresh()
     return { error: deleteError?.message ?? null }
   }
@@ -469,6 +671,11 @@ export function usePortfolio(userId: string | undefined) {
 
   return {
     transactions,
+    brokers,
+    portfolioOwners,
+    holdingAllocations,
+    holdingSectors,
+    dividends,
     prices,
     syncs,
     syncRuns,
@@ -493,9 +700,19 @@ export function usePortfolio(userId: string | undefined) {
     error,
     setBenchmarkIndex,
     addTransaction,
+    updateTransaction,
     deleteTransaction,
     importCsvTransactions,
     deleteImportBatch,
+    upsertBroker,
+    deleteBroker,
+    upsertPortfolioOwner,
+    deletePortfolioOwner,
+    saveHoldingAllocations,
+    setHoldingSector,
+    addDividend,
+    updateDividend,
+    deleteDividend,
     syncIndexes,
     syncListings,
     syncAll,

@@ -59,24 +59,25 @@ Run all files in `supabase/migrations/` through `009_daily_reports.sql` (006–0
 
 ## Features
 
+- **Brokers & portfolio owners** — tag trades, filter history, holdings off-canvas summaries
 - **Custom portfolio bucket** — remainder % split across your holdings outside top N (including off-index); equal or custom weights in Settings
-- **Planner** — toggle to include custom bucket in buy plan
-- **CSV import** — separate purchase/sale import with idempotency (re-uploading the same report is skipped)
+- **Planner** — toggle to include custom bucket; select broker/owner execution context
+- **CSV import** — separate purchase/sale import with broker/owner + idempotency
 - **Scheduled sync** — KMI30, KSE100, KSE All Share (ALLSHR), KMI All Share at market open/close
 - **Daily reports** — downloadable CSV/JSON in Reports tab; open/close snapshots after scheduled sync
-- **Transactions** — log buys and sells with searchable symbols
-- **Holdings** — computed positions with mark-to-market value
+- **Holdings** — expandable detail drawer with editable transaction corrections
 - **Compare** — actual vs preferred target weights with drift
-- **Shariah tags** — KMI All Share listings marked compliant
-- **Index sync** — manual or scheduled pull from PSX
+- **MUI admin UI** — enterprise light console layout
 
 ## Pages
 
 | Route | Description |
 |-------|-------------|
 | `/` | Dashboard overview |
-| `/portfolio` | Holdings table |
+| `/portfolio` | Holdings + detail drawer |
 | `/transactions` | Manual entry + CSV import |
+| `/brokers` | Broker accounts |
+| `/owners` | Portfolio owners |
 | `/compare` | Index comparison |
 | `/planner` | SIP planner with custom bucket toggle |
 | `/settings` | Top N + custom bucket rules |
