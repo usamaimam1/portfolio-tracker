@@ -98,6 +98,7 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
     transactions,
     brokers,
     portfolioOwners,
+    addTransaction,
     updateTransaction,
     deleteTransaction,
   } = usePortfolioContext()
@@ -106,15 +107,37 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
   const [draft, setDraft] = useState<Partial<Transaction>>({})
+  const [newType, setNewType] = useState<TransactionType>('buy')
+  const [newQty, setNewQty] = useState('')
+  const [newPrice, setNewPrice] = useState('')
+  const [newFees, setNewFees] = useState('0')
+  const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10))
+  const [newBrokerId, setNewBrokerId] = useState('')
+  const [newOwnerId, setNewOwnerId] = useState('')
+  const [newNotes, setNewNotes] = useState('')
 
   useEffect(() => {
     if (open) {
       setTab('general')
       setEditingId(null)
       setError(null)
+      setSuccess(null)
+      setNewType('buy')
+      setNewQty('')
+      setNewPrice(
+        holding?.currentPrice != null && holding.currentPrice > 0
+          ? String(holding.currentPrice)
+          : '',
+      )
+      setNewFees('0')
+      setNewDate(new Date().toISOString().slice(0, 10))
+      setNewBrokerId('')
+      setNewOwnerId('')
+      setNewNotes('')
     }
-  }, [open, holding?.symbol])
+  }, [open, holding?.symbol, holding?.currentPrice])
 
   const symbolTxs = useMemo(
     () => (holding ? transactionsForSymbol(transactions, holding.symbol) : []),
@@ -133,6 +156,63 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
 
   const returnPct =
     holding && holding.costBasis > 0 ? (holding.unrealizedPnl / holding.costBasis) * 100 : 0
+
+  const resetNewForm = () => {
+    setNewType('buy')
+    setNewQty('')
+    setNewPrice(
+      holding?.currentPrice != null && holding.currentPrice > 0
+        ? String(holding.currentPrice)
+        : '',
+    )
+    setNewFees('0')
+    setNewDate(new Date().toISOString().slice(0, 10))
+    setNewNotes('')
+  }
+
+  const logTransaction = async () => {
+    if (!holding) return
+    const quantity = Number(newQty)
+    const price = Number(newPrice)
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      setError('Enter a valid quantity.')
+      return
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setError('Enter a valid price.')
+      return
+    }
+    if (!newBrokerId || !newOwnerId) {
+      setError('Select a broker and portfolio owner.')
+      return
+    }
+    if (!newDate) {
+      setError('Select a trade date.')
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+    setSuccess(null)
+    const { error: insertError } = await addTransaction({
+      symbol: holding.symbol,
+      type: newType,
+      quantity,
+      price_per_share: price,
+      fees: Number(newFees) || 0,
+      trade_date: newDate,
+      notes: newNotes || null,
+      broker_id: newBrokerId,
+      portfolio_owner_id: newOwnerId,
+    })
+    setSaving(false)
+    if (insertError) {
+      setError(insertError)
+      return
+    }
+    setSuccess(`${newType === 'buy' ? 'Buy' : 'Sell'} logged for ${holding.symbol}.`)
+    resetNewForm()
+  }
 
   const startEdit = (tx: Transaction) => {
     setEditingId(tx.id)
@@ -223,6 +303,11 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
             {error}
           </Alert>
         )}
+        {success && (
+          <Alert severity="success" sx={{ mt: 2, mb: 0 }} onClose={() => setSuccess(null)}>
+            {success}
+          </Alert>
+        )}
 
         {holding && (
           <>
@@ -263,6 +348,131 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
             </TabPanel>
 
             <TabPanel value="transactions" active={tab}>
+              <Box
+                sx={{
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 2,
+                  p: 1.5,
+                  mb: 3,
+                  bgcolor: 'background.paper',
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                  Log transaction
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+                  Add a buy or sell for {holding.symbol}. Holdings update automatically.
+                </Typography>
+                <Stack spacing={1.25}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Type</InputLabel>
+                      <Select
+                        label="Type"
+                        value={newType}
+                        onChange={(e) => setNewType(e.target.value as TransactionType)}
+                      >
+                        <MenuItem value="buy">Buy</MenuItem>
+                        <MenuItem value="sell">Sell</MenuItem>
+                      </Select>
+                    </FormControl>
+                    <TextField
+                      size="small"
+                      label="Quantity"
+                      type="number"
+                      fullWidth
+                      value={newQty}
+                      onChange={(e) => setNewQty(e.target.value)}
+                    />
+                    <TextField
+                      size="small"
+                      label="Price"
+                      type="number"
+                      fullWidth
+                      value={newPrice}
+                      onChange={(e) => setNewPrice(e.target.value)}
+                    />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <TextField
+                      size="small"
+                      label="Fees"
+                      type="number"
+                      fullWidth
+                      value={newFees}
+                      onChange={(e) => setNewFees(e.target.value)}
+                    />
+                    <TextField
+                      size="small"
+                      label="Trade date"
+                      type="date"
+                      fullWidth
+                      InputLabelProps={{ shrink: true }}
+                      value={newDate}
+                      onChange={(e) => setNewDate(e.target.value)}
+                    />
+                  </Stack>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Broker</InputLabel>
+                      <Select
+                        label="Broker"
+                        value={newBrokerId}
+                        onChange={(e) => setNewBrokerId(e.target.value)}
+                      >
+                        {brokers.filter((b) => b.is_active).map((b) => (
+                          <MenuItem key={b.id} value={b.id}>
+                            {b.name}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Owner</InputLabel>
+                      <Select
+                        label="Owner"
+                        value={newOwnerId}
+                        onChange={(e) => setNewOwnerId(e.target.value)}
+                      >
+                        {portfolioOwners.filter((o) => o.is_active).map((o) => (
+                          <MenuItem key={o.id} value={o.id}>
+                            {o.name}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </Stack>
+                  <TextField
+                    size="small"
+                    label="Notes"
+                    fullWidth
+                    value={newNotes}
+                    onChange={(e) => setNewNotes(e.target.value)}
+                  />
+                  <Box>
+                    <Button
+                      variant="contained"
+                      size="small"
+                      disabled={
+                        saving ||
+                        brokers.filter((b) => b.is_active).length === 0 ||
+                        portfolioOwners.filter((o) => o.is_active).length === 0
+                      }
+                      onClick={logTransaction}
+                    >
+                      {saving ? 'Saving…' : 'Log transaction'}
+                    </Button>
+                  </Box>
+                  {(brokers.filter((b) => b.is_active).length === 0 ||
+                    portfolioOwners.filter((o) => o.is_active).length === 0) && (
+                    <Typography variant="caption" color="error">
+                      Create at least one broker and portfolio owner before logging trades.
+                    </Typography>
+                  )}
+                </Stack>
+              </Box>
+
               <Typography variant="subtitle2" sx={{ mb: 1 }}>
                 Historical trades by broker
               </Typography>
