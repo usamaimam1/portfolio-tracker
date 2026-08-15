@@ -9,6 +9,7 @@ import {
   Stack,
   Typography,
 } from '@mui/material'
+import { EntityLabel, SectorIcon } from './EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { normalizeSymbol } from '../lib/portfolio'
 import { INVESTMENT_SECTORS } from '../lib/sectors'
@@ -55,11 +56,20 @@ export function HoldingSectorEditor({ holding }: { holding: Holding }) {
               setSector(event.target.value)
               setMsg(null)
             }}
+            renderValue={(value) =>
+              value ? (
+                <EntityLabel icon={<SectorIcon sector={value} />} primary={value} />
+              ) : (
+                'Unassigned'
+              )
+            }
           >
-            <MenuItem value="">Unassigned</MenuItem>
+            <MenuItem value="">
+              <EntityLabel icon={<SectorIcon sector={null} />} primary="Unassigned" />
+            </MenuItem>
             {INVESTMENT_SECTORS.map((name) => (
               <MenuItem key={name} value={name}>
-                {name}
+                <EntityLabel icon={<SectorIcon sector={name} />} primary={name} />
               </MenuItem>
             ))}
           </Select>

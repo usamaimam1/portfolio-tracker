@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router-dom'
 import {
   Alert,
@@ -19,6 +19,7 @@ import {
   Typography,
 } from '@mui/material'
 import { WeightModeToggle } from '../components/WeightModeToggle'
+import { BrokerIcon, EntityLabel, HoldingIcon, SectorIcon } from '../components/EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { indexLabel } from '../lib/index-labels'
 import { brokerName, ownerName } from '../lib/parties'
@@ -35,6 +36,7 @@ interface ChartDatum {
   label: string
   value: number
   color: string
+  icon?: ReactNode
 }
 
 const CHART_COLORS = [
@@ -153,15 +155,17 @@ function DonutChart({
             spacing={1}
           >
             <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
-              <Box
-                sx={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: '50%',
-                  bgcolor: item.color,
-                  flexShrink: 0,
-                }}
-              />
+              {item.icon ?? (
+                <Box
+                  sx={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    bgcolor: item.color,
+                    flexShrink: 0,
+                  }}
+                />
+              )}
               <Typography variant="body2" noWrap>
                 {item.label}
               </Typography>
@@ -198,10 +202,13 @@ function DistributionBars({
       {data.map((item) => (
         <Box key={item.label}>
           <Stack direction="row" justifyContent="space-between" spacing={2} sx={{ mb: 0.5 }}>
-            <Typography variant="body2" fontWeight={600} noWrap>
-              {item.label}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0, flex: 1 }}>
+              {item.icon}
+              <Typography variant="body2" fontWeight={600} noWrap>
+                {item.label}
+              </Typography>
+            </Stack>
+            <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
               {valueFormatter(item.value)}
             </Typography>
           </Stack>
@@ -299,11 +306,17 @@ export function DashboardPage() {
         label,
         value,
         color: CHART_COLORS[index % CHART_COLORS.length],
+        icon: <BrokerIcon name={label === 'Unallocated' ? null : label} />,
       }))
       .sort((a, b) => b.value - a.value)
     const unallocated = Math.max(summary.totalValue - result.reduce((sum, row) => sum + row.value, 0), 0)
     if (unallocated > 0.01) {
-      result.push({ label: 'Unallocated', value: unallocated, color: '#cbd5e1' })
+      result.push({
+        label: 'Unallocated',
+        value: unallocated,
+        color: '#cbd5e1',
+        icon: <BrokerIcon name={null} />,
+      })
     }
     return result
   }, [brokers, holdingAllocations, holdingMap, summary.totalValue])
@@ -330,6 +343,7 @@ export function DashboardPage() {
     label: holding.symbol,
     value: holding.marketValue,
     color: CHART_COLORS[index % CHART_COLORS.length],
+    icon: <HoldingIcon symbol={holding.symbol} />,
   }))
 
   const sectorMap = useMemo(() => {
@@ -357,6 +371,7 @@ export function DashboardPage() {
         pnl: stats.pnl,
         count: stats.count,
         color: CHART_COLORS[index % CHART_COLORS.length],
+        icon: <SectorIcon sector={label} />,
       }))
       .sort((a, b) => b.value - a.value)
   }, [holdings, sectorMap])
@@ -600,25 +615,32 @@ export function DashboardPage() {
                 No holdings yet.
               </Typography>
             ) : (
-              <Table size="small" sx={{ mt: 1.5 }}>
+              <Table size="small" sx={{ mt: 1.5, tableLayout: 'fixed', width: '100%' }}>
                 <TableHead>
                   <TableRow>
-                    <TableCell>Sector</TableCell>
-                    <TableCell align="right">Weight</TableCell>
-                    <TableCell align="right">Value</TableCell>
-                    <TableCell align="right">P&amp;L</TableCell>
+                    <TableCell sx={{ width: '46%' }}>Sector</TableCell>
+                    <TableCell align="right" sx={{ width: '14%' }}>
+                      Weight
+                    </TableCell>
+                    <TableCell align="right" sx={{ width: '20%' }}>
+                      Value
+                    </TableCell>
+                    <TableCell align="right" sx={{ width: '20%' }}>
+                      P&amp;L
+                    </TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {sectorData.map((row) => (
                     <TableRow key={row.label}>
-                      <TableCell>
-                        <Typography variant="body2" fontWeight={600}>
-                          {row.label}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {row.count} holdings
-                        </Typography>
+                      <TableCell sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                        <EntityLabel
+                          icon={<SectorIcon sector={row.label} />}
+                          primary={row.label}
+                          secondary={`${row.count} holdings`}
+                          primaryVariant="body2"
+                          noWrap={false}
+                        />
                       </TableCell>
                       <TableCell align="right">
                         {summary.totalValue > 0

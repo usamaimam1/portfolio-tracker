@@ -321,19 +321,17 @@ export function TransactionsPage() {
           ) : (
             <Box component="form" onSubmit={handleSubmit}>
               <Stack spacing={2}>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-                  <Box sx={{ flex: 1 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      Symbol
-                    </Typography>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start">
+                  <Box sx={{ flex: 1, width: '100%', minWidth: 0 }}>
                     <SymbolCombobox
                       options={symbolOptions}
                       value={symbol}
                       onChange={handleSymbolChange}
                       disabled={submitting}
+                      required
                     />
                   </Box>
-                  <FormControl fullWidth>
+                  <FormControl fullWidth sx={{ flex: 1 }}>
                     <InputLabel>Type</InputLabel>
                     <Select
                       label="Type"
@@ -349,6 +347,7 @@ export function TransactionsPage() {
                     label="Quantity"
                     type="number"
                     fullWidth
+                    sx={{ flex: 1 }}
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
                   />

@@ -25,6 +25,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import { EntityLabel, HoldingIcon } from './EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { HoldingAllocationEditor } from './HoldingAllocationEditor'
 import { HoldingClosingPriceChart } from './HoldingClosingPriceChart'
@@ -268,15 +269,16 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
       PaperProps={{ sx: { width: { xs: '100%', sm: 520, md: 640 } } }}
     >
       <Box sx={{ p: 2.5, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-        <Box>
-          <Typography variant="h6">{holding?.symbol ?? 'Holding'}</Typography>
-          {holding && (
-            <Typography variant="body2" color="text.secondary">
-              {formatQty(holding.quantity)} shares · {formatPkr(holding.marketValue)} · P&L{' '}
-              {formatPkr(holding.unrealizedPnl)}
-            </Typography>
-          )}
-        </Box>
+        <EntityLabel
+          icon={<HoldingIcon symbol={holding?.symbol ?? '?'} size="medium" />}
+          primary={holding?.symbol ?? 'Holding'}
+          primaryVariant="h6"
+          secondary={
+            holding
+              ? `${formatQty(holding.quantity)} shares · ${formatPkr(holding.marketValue)} · P&L ${formatPkr(holding.unrealizedPnl)}`
+              : undefined
+          }
+        />
         <IconButton onClick={onClose} size="small">
           <CloseIcon />
         </IconButton>

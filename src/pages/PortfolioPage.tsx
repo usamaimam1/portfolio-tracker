@@ -19,6 +19,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import { BrokerIcon, EntityLabel, HoldingIcon } from '../components/EntityIcon'
 import { HoldingDetailDrawer } from '../components/HoldingDetailDrawer'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { useTableSort } from '../hooks/useTableSort'
@@ -168,8 +169,13 @@ export function PortfolioPage() {
               <MenuItem value="all">All brokers</MenuItem>
               {brokers.map((broker) => (
                 <MenuItem key={broker.id} value={broker.id}>
-                  {broker.name}
-                  {!broker.is_active ? ' (inactive)' : ''}
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <BrokerIcon name={broker.name} />
+                    <span>
+                      {broker.name}
+                      {!broker.is_active ? ' (inactive)' : ''}
+                    </span>
+                  </Stack>
                 </MenuItem>
               ))}
             </Select>
@@ -292,20 +298,23 @@ export function PortfolioPage() {
                       sx={{ cursor: 'pointer' }}
                     >
                       <TableCell>
-                        <Typography fontWeight={600}>{h.symbol}</Typography>
-                      {(() => {
-                        const sector = holdingSectors.find((s) => s.symbol === h.symbol)?.sector
-                        return sector ? (
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            {sector}
-                          </Typography>
-                        ) : null
-                      })()}
-                      {brokerFilter !== 'all' && (
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            of {formatQty(h.totalQuantity)} total
-                          </Typography>
-                        )}
+                        <EntityLabel
+                          icon={<HoldingIcon symbol={h.symbol} />}
+                          primary={h.symbol}
+                          secondary={
+                            (() => {
+                              const sector = holdingSectors.find(
+                                (s) => s.symbol === h.symbol,
+                              )?.sector
+                              const brokerNote =
+                                brokerFilter !== 'all'
+                                  ? `of ${formatQty(h.totalQuantity)} total`
+                                  : null
+                              if (sector && brokerNote) return `${sector} · ${brokerNote}`
+                              return sector ?? brokerNote ?? undefined
+                            })()
+                          }
+                        />
                       </TableCell>
                       <TableCell>
                         <Chip

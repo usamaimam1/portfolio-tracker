@@ -15,6 +15,9 @@ interface SymbolComboboxProps {
   onChange: (symbol: string, option: SymbolOption | null) => void
   disabled?: boolean
   placeholder?: string
+  label?: string
+  required?: boolean
+  size?: 'small' | 'medium'
 }
 
 export function SymbolCombobox({
@@ -23,6 +26,9 @@ export function SymbolCombobox({
   onChange,
   disabled,
   placeholder = 'Search by symbol or name…',
+  label = 'Symbol',
+  required = false,
+  size = 'medium',
 }: SymbolComboboxProps) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -68,10 +74,12 @@ export function SymbolCombobox({
   const display = open ? query : selected ? `${selected.symbol} — ${selected.name}` : query
 
   return (
-    <Box ref={rootRef} sx={{ position: 'relative' }}>
+    <Box ref={rootRef} sx={{ position: 'relative', width: '100%', minWidth: 0 }}>
       <TextField
         fullWidth
-        size="small"
+        size={size}
+        label={label}
+        required={required}
         disabled={disabled}
         placeholder={placeholder}
         value={display}
@@ -97,16 +105,19 @@ export function SymbolCombobox({
           }
         }}
         inputProps={{ role: 'combobox', 'aria-expanded': open, 'aria-controls': listId }}
+        InputLabelProps={{ shrink: open || Boolean(display) || undefined }}
       />
       {open && (
         <Paper
           id={listId}
+          elevation={8}
           sx={{
             position: 'absolute',
-            zIndex: 20,
+            zIndex: 30,
             left: 0,
             right: 0,
             mt: 0.5,
+            minWidth: 280,
             maxHeight: 280,
             overflow: 'auto',
           }}

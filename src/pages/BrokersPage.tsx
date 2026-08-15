@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@mui/material'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import { BrokerIcon, EntityLabel } from '../components/EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import type { Broker } from '../types'
 
@@ -124,7 +125,7 @@ export function BrokersPage() {
                 brokers.map((b) => (
                   <TableRow key={b.id} hover>
                     <TableCell>
-                      <Typography fontWeight={600}>{b.name}</Typography>
+                      <EntityLabel icon={<BrokerIcon name={b.name} />} primary={b.name} />
                     </TableCell>
                     <TableCell>{b.account_number || '—'}</TableCell>
                     <TableCell>{b.notes || '—'}</TableCell>
