@@ -43,6 +43,8 @@ import type {
   PortfolioDailySnapshot,
   UserReportSettings,
   SyncRun,
+  WatchlistItem,
+  WatchlistPriority,
 } from '../types'
 
 async function loadBenchmarkSymbols(): Promise<Set<string>> {
@@ -157,6 +159,7 @@ export function usePortfolio(userId: string | undefined) {
   const [portfolioOwners, setPortfolioOwners] = useState<PortfolioOwner[]>([])
   const [holdingAllocations, setHoldingAllocations] = useState<HoldingAllocation[]>([])
   const [holdingSectors, setHoldingSectors] = useState<HoldingSector[]>([])
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
   const [dividends, setDividends] = useState<Dividend[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -164,6 +167,10 @@ export function usePortfolio(userId: string | undefined) {
   const holdings = computeHoldings(transactions, priceMap, shariahSymbols)
   const summary: PortfolioSummary = summarizePortfolio(holdings)
   const compliance: ComplianceSummary = summarizeCompliance(holdings)
+  const watchlistSymbols = useMemo(
+    () => watchlist.map((row) => normalizeSymbol(row.symbol)),
+    [watchlist],
+  )
   const comparison: ComparisonRow[] = useMemo(
     () =>
       buildComparison(
@@ -172,8 +179,17 @@ export function usePortfolio(userId: string | undefined) {
         priceMap,
         shariahSymbols,
         portfolioSettings.rules[benchmark],
+        watchlistSymbols,
       ),
-    [constituents, holdings, priceMap, shariahSymbols, portfolioSettings.rules, benchmark],
+    [
+      constituents,
+      holdings,
+      priceMap,
+      shariahSymbols,
+      portfolioSettings.rules,
+      benchmark,
+      watchlistSymbols,
+    ],
   )
   const kmi30Comparison = useMemo(
     () =>
@@ -183,8 +199,9 @@ export function usePortfolio(userId: string | undefined) {
         priceMap,
         shariahSymbols,
         portfolioSettings.rules.KMI30,
+        watchlistSymbols,
       ),
-    [kmi30Constituents, holdings, priceMap, shariahSymbols, portfolioSettings.rules],
+    [kmi30Constituents, holdings, priceMap, shariahSymbols, portfolioSettings.rules, watchlistSymbols],
   )
   const kse100Comparison = useMemo(
     () =>
@@ -194,8 +211,9 @@ export function usePortfolio(userId: string | undefined) {
         priceMap,
         shariahSymbols,
         portfolioSettings.rules.KSE100,
+        watchlistSymbols,
       ),
-    [kse100Constituents, holdings, priceMap, shariahSymbols, portfolioSettings.rules],
+    [kse100Constituents, holdings, priceMap, shariahSymbols, portfolioSettings.rules, watchlistSymbols],
   )
   const primaryComparison = useMemo(() => {
     return portfolioSettings.primaryIndex === 'KSE100' ? kse100Comparison : kmi30Comparison
@@ -258,6 +276,7 @@ export function usePortfolio(userId: string | undefined) {
       ownersRes,
       allocationsRes,
       sectorsRes,
+      watchlistRes,
       dividendsRes,
     ] =
       await Promise.all([
@@ -289,6 +308,7 @@ export function usePortfolio(userId: string | undefined) {
       supabase.from('portfolio_owners').select('*').eq('user_id', userId).order('name'),
       supabase.from('holding_allocations').select('*').eq('user_id', userId).order('symbol'),
       supabase.from('holding_sectors').select('*').eq('user_id', userId).order('symbol'),
+      supabase.from('watchlist_items').select('*').eq('user_id', userId).order('symbol'),
       supabase
         .from('dividends')
         .select('*')
@@ -319,6 +339,7 @@ export function usePortfolio(userId: string | undefined) {
     setPortfolioOwners((ownersRes.data as PortfolioOwner[]) ?? [])
     setHoldingAllocations((allocationsRes.data as HoldingAllocation[]) ?? [])
     setHoldingSectors((sectorsRes.data as HoldingSector[]) ?? [])
+    setWatchlist((watchlistRes.data as WatchlistItem[]) ?? [])
     setDividends((dividendsRes.data as Dividend[]) ?? [])
     await loadBenchmark(benchmark)
     setLoading(false)
@@ -577,6 +598,47 @@ export function usePortfolio(userId: string | undefined) {
     return { error: upsertError?.message ?? null }
   }
 
+  const upsertWatchlistItem = async (input: {
+    symbol: string
+    notes?: string | null
+    target_price?: number | null
+    priority?: WatchlistPriority
+    include_in_planning?: boolean
+  }) => {
+    if (!userId) return { error: 'Not signed in' }
+    const normalized = normalizeSymbol(input.symbol)
+    const existing = watchlist.find((row) => row.symbol === normalized)
+
+    const { error: upsertError } = await supabase.from('watchlist_items').upsert(
+      {
+        user_id: userId,
+        symbol: normalized,
+        notes: input.notes !== undefined ? input.notes : (existing?.notes ?? null),
+        target_price:
+          input.target_price !== undefined ? input.target_price : (existing?.target_price ?? null),
+        priority: input.priority ?? existing?.priority ?? 'medium',
+        include_in_planning:
+          input.include_in_planning ?? existing?.include_in_planning ?? true,
+        updated_at: new Date().toISOString(),
+        ...(existing ? {} : { created_at: new Date().toISOString() }),
+      },
+      { onConflict: 'user_id,symbol' },
+    )
+    if (!upsertError) await refresh()
+    return { error: upsertError?.message ?? null }
+  }
+
+  const deleteWatchlistItem = async (symbol: string) => {
+    if (!userId) return { error: 'Not signed in' }
+    const { error: deleteError } = await supabase
+      .from('watchlist_items')
+      .delete()
+      .eq('user_id', userId)
+      .eq('symbol', normalizeSymbol(symbol))
+    if (!deleteError) await refresh()
+    return { error: deleteError?.message ?? null }
+  }
+
   const addDividend = async (
     input: Omit<Dividend, 'id' | 'user_id' | 'created_at'>,
   ) => {
@@ -653,10 +715,19 @@ export function usePortfolio(userId: string | undefined) {
     return { error: null }
   }
 
-  const suggestInvest = (amount: number, includeCustomHoldings = false) => {
+  const suggestInvest = (
+    amount: number,
+    includeCustomHoldings = false,
+    includeWatchlist = false,
+  ) => {
     const constraints = getPlannerConstraints(portfolioSettings)
     const constituents = constituentsByIndex[portfolioSettings.primaryIndex]
     const indexTopN = computeTopNIndexMetrics(constituents, constraints.topNCount).indexWeightPct
+    const watchSymbols = includeWatchlist
+      ? watchlist
+          .filter((row) => row.include_in_planning)
+          .map((row) => normalizeSymbol(row.symbol))
+      : []
 
     return suggestShareBuys(
       amount,
@@ -666,6 +737,8 @@ export function usePortfolio(userId: string | undefined) {
       holdings,
       indexTopN,
       includeCustomHoldings,
+      watchSymbols,
+      priceMap,
     )
   }
 
@@ -675,6 +748,7 @@ export function usePortfolio(userId: string | undefined) {
     portfolioOwners,
     holdingAllocations,
     holdingSectors,
+    watchlist,
     dividends,
     prices,
     syncs,
@@ -710,6 +784,8 @@ export function usePortfolio(userId: string | undefined) {
     deletePortfolioOwner,
     saveHoldingAllocations,
     setHoldingSector,
+    upsertWatchlistItem,
+    deleteWatchlistItem,
     addDividend,
     updateDividend,
     deleteDividend,

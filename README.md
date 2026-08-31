@@ -51,7 +51,7 @@ netlify dev
    - `SUPABASE_SERVICE_ROLE_KEY` (Site settings → Environment variables — **never** prefix with `VITE_`)
    - `CRON_SECRET` — for scheduled open/close sync
 
-The sync endpoint is `POST /api/sync-indexes` (rewritten to the Netlify function). Scheduled jobs run `scheduled-sync-open` (~9:30 PKT) and `scheduled-sync-close` (~3:30 PKT) on weekdays.
+The sync endpoint is `POST /api/sync-indexes` (rewritten to the Netlify function). Scheduled jobs run `scheduled-sync-open` (~9:30 PKT) and `scheduled-sync-close` (~5:00 PKT) on weekdays.
 
 ### Database migrations
 

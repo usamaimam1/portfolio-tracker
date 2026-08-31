@@ -35,14 +35,16 @@ export function PlannerPage() {
     suggestInvest,
     portfolioSettings,
     primaryComparison,
+    watchlist,
     brokers,
     portfolioOwners,
   } = usePortfolioContext()
   const [investAmount, setInvestAmount] = useState(50000)
   const [includeCustomHoldings, setIncludeCustomHoldings] = useState(false)
+  const [includeWatchlist, setIncludeWatchlist] = useState(false)
   const [brokerId, setBrokerId] = useState('')
   const [ownerId, setOwnerId] = useState('')
-  const buyPlan = suggestInvest(investAmount, includeCustomHoldings)
+  const buyPlan = suggestInvest(investAmount, includeCustomHoldings, includeWatchlist)
   const buySort = useTableSort<BuySortKey>('cost', 'desc')
   const constraints = getPlannerConstraints(portfolioSettings)
 
@@ -51,13 +53,25 @@ export function PlannerPage() {
     [primaryComparison],
   )
 
+  const watchPlanningSet = useMemo(
+    () =>
+      new Set(
+        watchlist
+          .filter((row) => row.include_in_planning)
+          .map((row) => row.symbol),
+      ),
+    [watchlist],
+  )
+
   const enrichedBuys = useMemo(
     () =>
-      buyPlan.suggestions.map((s) => ({
-        ...s,
-        bucket: customSymbolSet.has(s.symbol) ? 'Custom' : 'Top N',
-      })),
-    [buyPlan.suggestions, customSymbolSet],
+      buyPlan.suggestions.map((s) => {
+        let bucket = 'Top N'
+        if (customSymbolSet.has(s.symbol)) bucket = 'Custom'
+        else if (watchPlanningSet.has(s.symbol)) bucket = 'Watchlist'
+        return { ...s, bucket }
+      }),
+    [buyPlan.suggestions, customSymbolSet, watchPlanningSet],
   )
 
   const accessors: Record<BuySortKey, (s: ShareBuySuggestion & { bucket: string }) => string | number> = {
@@ -189,6 +203,15 @@ export function PlannerPage() {
                 />
               }
               label={`Include custom portfolio holdings (${100 - constraints.topNBudgetPct}% remainder)`}
+            />
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={includeWatchlist}
+                  onChange={(e) => setIncludeWatchlist(e.target.checked)}
+                />
+              }
+              label={`Include watchlist (${watchlist.filter((w) => w.include_in_planning).length} planning-enabled · Settings preferred weights)`}
             />
           </Stack>
 

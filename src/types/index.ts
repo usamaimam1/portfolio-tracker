@@ -44,6 +44,19 @@ export interface HoldingSector {
   updated_at: string
 }
 
+export type WatchlistPriority = 'high' | 'medium' | 'low'
+
+export interface WatchlistItem {
+  user_id: string
+  symbol: string
+  notes: string | null
+  target_price: number | null
+  priority: WatchlistPriority
+  include_in_planning: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface Dividend {
   id: string
   user_id: string
@@ -210,6 +223,7 @@ export interface ShareBuyPlan {
     symbolCount: number
     plannedCustomSpendPct: number
     includeCustomHoldings: boolean
+    includeWatchlist: boolean
   }
 }
 

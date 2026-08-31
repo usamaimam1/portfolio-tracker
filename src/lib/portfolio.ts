@@ -181,17 +181,28 @@ export function buildComparison(
   prices: Map<string, StockPrice>,
   shariahSymbols?: Set<string>,
   rule?: IndexPortfolioRule,
+  watchlistSymbols: string[] = [],
+  options?: {
+    preferredWeights?: Map<string, number> | null
+    topNSymbols?: Set<string>
+  },
 ): ComparisonRow[] {
   const holdingMap = new Map(holdings.map((h) => [h.symbol, h]))
   const totalPortfolio = holdings.reduce((s, h) => s + h.marketValue, 0)
+  const watchNorm = watchlistSymbols.map(normalizeSymbol)
 
-  const preferredWeights = rule ? buildPreferredWeights(constituents, rule, holdings) : null
-  const topNSymbols = rule
-    ? getTopNSymbolsFromConstituents(constituents, rule.topNCount)
-    : new Set<string>()
+  const preferredWeights =
+    options?.preferredWeights !== undefined
+      ? options.preferredWeights
+      : rule
+        ? buildPreferredWeights(constituents, rule, holdings, watchNorm)
+        : null
+  const topNSymbols =
+    options?.topNSymbols ??
+    (rule ? getTopNSymbolsFromConstituents(constituents, rule.topNCount) : new Set<string>())
   const customSymbols = rule
-    ? new Set(getCustomBucketSymbols(holdings, topNSymbols))
-    : new Set<string>()
+    ? new Set(getCustomBucketSymbols(holdings, topNSymbols, watchNorm))
+    : new Set(getCustomBucketSymbols(holdings, topNSymbols, watchNorm))
 
   const rows: ComparisonRow[] = constituents.map((c) => {
     const symbol = normalizeSymbol(c.symbol)
@@ -220,38 +231,66 @@ export function buildComparison(
       quantity: holding?.quantity ?? 0,
       marketValue: holding?.marketValue ?? 0,
       indexPrice: parseNum(c.price),
-      owned: !!holding,
+      owned: !!holding && holding.quantity > 0,
       shariahCompliant: isShariahCompliant(symbol, prices, shariahSymbols),
       inTopN: topNSymbols.has(symbol),
       inCustomBucket: customSymbols.has(symbol),
     }
   })
 
-  // Stocks owned but not in index
-  const indexSymbols = new Set(constituents.map((c) => normalizeSymbol(c.symbol)))
+  const seen = new Set(rows.map((r) => r.symbol))
+
+  // Stocks owned but not in the constituent list
   for (const h of holdings) {
-    if (!indexSymbols.has(h.symbol)) {
-      const preferredIndexWeight = preferredWeights?.get(h.symbol) ?? 0
-      const preferredDrift = h.portfolioWeight - preferredIndexWeight
-      rows.push({
-        symbol: h.symbol,
-        name: h.symbol,
-        indexWeight: 0,
-        actualIndexWeight: 0,
-        preferredIndexWeight,
-        portfolioWeight: h.portfolioWeight,
-        drift: h.portfolioWeight,
-        actualDrift: h.portfolioWeight,
-        preferredDrift,
-        quantity: h.quantity,
-        marketValue: h.marketValue,
-        indexPrice: h.currentPrice ?? 0,
-        owned: true,
-        shariahCompliant: h.shariahCompliant,
-        inTopN: false,
-        inCustomBucket: customSymbols.has(h.symbol),
-      })
-    }
+    if (seen.has(h.symbol)) continue
+    const preferredIndexWeight = preferredWeights?.get(h.symbol) ?? 0
+    const preferredDrift = h.portfolioWeight - preferredIndexWeight
+    rows.push({
+      symbol: h.symbol,
+      name: h.symbol,
+      indexWeight: preferredWeights ? preferredIndexWeight : 0,
+      actualIndexWeight: 0,
+      preferredIndexWeight,
+      portfolioWeight: h.portfolioWeight,
+      drift: preferredWeights ? preferredDrift : h.portfolioWeight,
+      actualDrift: h.portfolioWeight,
+      preferredDrift,
+      quantity: h.quantity,
+      marketValue: h.marketValue,
+      indexPrice: h.currentPrice ?? 0,
+      owned: h.quantity > 0,
+      shariahCompliant: h.shariahCompliant,
+      inTopN: topNSymbols.has(h.symbol),
+      inCustomBucket: customSymbols.has(h.symbol),
+    })
+    seen.add(h.symbol)
+  }
+
+  // Watchlist symbols not already present (non-held / off-index)
+  for (const raw of watchNorm) {
+    if (seen.has(raw)) continue
+    const price = prices.get(raw)
+    const preferredIndexWeight = preferredWeights?.get(raw) ?? 0
+    const preferredDrift = 0 - preferredIndexWeight
+    rows.push({
+      symbol: raw,
+      name: price?.name ?? raw,
+      indexWeight: preferredWeights ? preferredIndexWeight : 0,
+      actualIndexWeight: 0,
+      preferredIndexWeight,
+      portfolioWeight: 0,
+      drift: preferredWeights ? preferredDrift : 0,
+      actualDrift: 0,
+      preferredDrift,
+      quantity: 0,
+      marketValue: 0,
+      indexPrice: price ? parseNum(price.price) : 0,
+      owned: false,
+      shariahCompliant: isShariahCompliant(raw, prices, shariahSymbols),
+      inTopN: topNSymbols.has(raw),
+      inCustomBucket: customSymbols.has(raw),
+    })
+    seen.add(raw)
   }
 
   return rows.sort((a, b) => a.drift - b.drift)
@@ -443,6 +482,8 @@ export function suggestShareBuys(
   holdings: Holding[] = [],
   indexTopNWeightPct = 0,
   includeCustomHoldings = false,
+  watchlistPlanningSymbols: string[] = [],
+  prices: Map<string, StockPrice> = new Map(),
 ): ShareBuyPlan {
   const empty = (message?: string): ShareBuyPlan => ({
     budget,
@@ -456,11 +497,12 @@ export function suggestShareBuys(
 
   const preferredComparison = withWeightMode(comparison, 'preferred')
   const weightLookup = new Map(preferredComparison.map((r) => [r.symbol, r]))
+  const comparisonBySymbol = new Map(comparison.map((r) => [r.symbol, r]))
 
   const poolBase = preferredComparison.filter(
     (r) => r.indexWeight > 0 && r.indexPrice > 0 && (!shariahOnly || r.shariahCompliant),
   )
-  if (poolBase.length === 0) {
+  if (poolBase.length === 0 && watchlistPlanningSymbols.length === 0) {
     return empty('Sync indexes from PSX to get stock prices and weights.')
   }
 
@@ -470,19 +512,102 @@ export function suggestShareBuys(
       return pref ? { ...r, indexWeight: pref.indexWeight, drift: pref.drift } : r
     })
 
+  const topSymbols = constraints ? getTopNSymbols(comparison) : new Set<string>()
+  const includeWatchlist = watchlistPlanningSymbols.length > 0
+  const useRestBucket = includeCustomHoldings || includeWatchlist
+
+  const buildCustomPool = (restBudgetPct: number): ComparisonRow[] => {
+    const symbolSet = new Set<string>()
+    if (includeCustomHoldings) {
+      for (const row of preferredComparison) {
+        if (row.inCustomBucket) symbolSet.add(row.symbol)
+      }
+    }
+    for (const raw of watchlistPlanningSymbols) {
+      const symbol = normalizeSymbol(raw)
+      if (!topSymbols.has(symbol)) symbolSet.add(symbol)
+    }
+    if (symbolSet.size === 0) return []
+
+    // Prefer Settings-driven preferred weights; fall back to equal split of remainder.
+    const preferredBySymbol = new Map(
+      preferredComparison.map((r) => [r.symbol, r.preferredIndexWeight]),
+    )
+    let weightSum = 0
+    for (const symbol of symbolSet) {
+      weightSum += preferredBySymbol.get(symbol) ?? 0
+    }
+    const usePreferred = weightSum > 0
+    const equalWeight = restBudgetPct / symbolSet.size
+
+    const rows: ComparisonRow[] = []
+
+    for (const symbol of symbolSet) {
+      const existing =
+        preferredComparison.find((r) => r.symbol === symbol) ??
+        comparisonBySymbol.get(symbol)
+      const priceRow = prices.get(symbol)
+      const indexPrice =
+        existing && existing.indexPrice > 0
+          ? existing.indexPrice
+          : priceRow
+            ? parseNum(priceRow.price)
+            : 0
+      if (indexPrice <= 0) continue
+
+      const shariahCompliant = existing
+        ? existing.shariahCompliant
+        : isShariahCompliant(symbol, prices)
+      if (shariahOnly && !shariahCompliant) continue
+
+      const marketValue = existing?.marketValue ?? 0
+      const portfolioWeight = existing?.portfolioWeight ?? 0
+      const owned = existing?.owned ?? false
+      const targetWeight = usePreferred
+        ? (preferredBySymbol.get(symbol) ?? 0)
+        : equalWeight
+      if (targetWeight <= 0) continue
+
+      rows.push({
+        symbol,
+        name: existing?.name ?? priceRow?.name ?? symbol,
+        indexWeight: targetWeight,
+        actualIndexWeight: existing?.actualIndexWeight ?? 0,
+        preferredIndexWeight: targetWeight,
+        portfolioWeight,
+        drift: portfolioWeight - targetWeight,
+        actualDrift: existing?.actualDrift ?? portfolioWeight,
+        preferredDrift: portfolioWeight - targetWeight,
+        quantity: existing?.quantity ?? 0,
+        marketValue,
+        indexPrice,
+        owned,
+        shariahCompliant,
+        inTopN: false,
+        inCustomBucket: true,
+      })
+    }
+
+    return rows
+  }
+
   let suggestions: ShareBuySuggestion[] = []
   let totalSpend = 0
   let leftover = budget
+  let customPoolSymbols = new Set<string>()
 
   if (constraints && constraints.topNBudgetPct > 0 && constraints.topNBudgetPct < 100) {
-    const topSymbols = getTopNSymbols(comparison)
-    const topPool = withPreferredWeight(poolBase.filter((r) => topSymbols.has(r.symbol)))
-    const customPool = includeCustomHoldings
-      ? withPreferredWeight(poolBase.filter((r) => r.inCustomBucket))
-      : []
+    const topPool = withPreferredWeight(
+      (poolBase.length > 0 ? poolBase : preferredComparison).filter(
+        (r) => topSymbols.has(r.symbol) && r.indexPrice > 0 && (!shariahOnly || r.shariahCompliant),
+      ),
+    )
+    const restBudgetPct = 100 - constraints.topNBudgetPct
+    const customPool = useRestBucket ? buildCustomPool(restBudgetPct) : []
+    customPoolSymbols = new Set(customPool.map((r) => r.symbol))
 
     const topBudget = budget * (constraints.topNBudgetPct / 100)
-    const restBudget = includeCustomHoldings ? budget - topBudget : 0
+    const restBudget = useRestBucket ? budget - topBudget : 0
 
     const topResult = allocateShareBuys(topBudget, preferredComparison, topPool)
     const customResult =
@@ -492,7 +617,7 @@ export function suggestShareBuys(
 
     const currentTotal = preferredComparison.filter((r) => r.owned).reduce((s, r) => s + r.marketValue, 0)
     totalSpend = topResult.totalSpend + customResult.totalSpend
-    leftover = topResult.leftover + customResult.leftover + (includeCustomHoldings ? 0 : budget - topBudget)
+    leftover = topResult.leftover + customResult.leftover + (useRestBucket ? 0 : budget - topBudget)
     suggestions = mergeShareSuggestions(
       [topResult.suggestions, customResult.suggestions],
       preferredComparison,
@@ -500,13 +625,17 @@ export function suggestShareBuys(
       totalSpend,
     )
   } else if (constraints && constraints.topNBudgetPct >= 100) {
-    const topSymbols = getTopNSymbols(comparison)
-    const topPool = withPreferredWeight(poolBase.filter((r) => topSymbols.has(r.symbol)))
+    const topPool = withPreferredWeight(
+      poolBase.filter((r) => topSymbols.has(r.symbol)),
+    )
     const result = allocateShareBuys(budget, preferredComparison, topPool.length > 0 ? topPool : poolBase)
     suggestions = result.suggestions
     totalSpend = result.totalSpend
     leftover = result.leftover
   } else {
+    if (poolBase.length === 0) {
+      return empty('Sync indexes from PSX to get stock prices and weights.')
+    }
     const result = allocateShareBuys(budget, preferredComparison, withPreferredWeight(poolBase))
     suggestions = result.suggestions
     totalSpend = result.totalSpend
@@ -514,8 +643,12 @@ export function suggestShareBuys(
   }
 
   if (suggestions.length === 0) {
-    const minPrice = Math.min(...poolBase.map((r) => r.indexPrice))
-    if (budget < minPrice) {
+    const priced = [
+      ...poolBase.map((r) => r.indexPrice),
+      ...[...prices.values()].map((p) => parseNum(p.price)).filter((p) => p > 0),
+    ]
+    const minPrice = priced.length > 0 ? Math.min(...priced) : 0
+    if (minPrice > 0 && budget < minPrice) {
       return empty(`Budget is below the cheapest stock (${formatPrice(minPrice)} per share).`)
     }
     return empty('Portfolio is aligned with the index — no underweight Shariah stocks to buy.')
@@ -523,13 +656,12 @@ export function suggestShareBuys(
 
   const topNCount = constraints?.topNCount ?? 0
   const topNBudgetPct = constraints?.topNBudgetPct ?? 0
-  const topSymbols = constraints ? getTopNSymbols(comparison) : new Set<string>()
   const topSpend = suggestions
     .filter((s) => topSymbols.has(s.symbol))
     .reduce((sum, s) => sum + s.totalCost, 0)
 
   const customSpend = suggestions
-    .filter((s) => preferredComparison.find((r) => r.symbol === s.symbol)?.inCustomBucket)
+    .filter((s) => customPoolSymbols.has(s.symbol) || preferredComparison.find((r) => r.symbol === s.symbol)?.inCustomBucket)
     .reduce((sum, s) => sum + s.totalCost, 0)
 
   return {
@@ -549,9 +681,10 @@ export function suggestShareBuys(
     customMetrics: constraints
       ? {
           restBudgetPct: 100 - topNBudgetPct,
-          symbolCount: preferredComparison.filter((r) => r.inCustomBucket).length,
+          symbolCount: customPoolSymbols.size || preferredComparison.filter((r) => r.inCustomBucket).length,
           plannedCustomSpendPct: totalSpend > 0 ? (customSpend / totalSpend) * 100 : 0,
           includeCustomHoldings,
+          includeWatchlist,
         }
       : undefined,
   }

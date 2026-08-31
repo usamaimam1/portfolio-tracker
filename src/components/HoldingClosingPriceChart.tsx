@@ -41,10 +41,14 @@ function formatShortDate(value: string) {
 
 export function HoldingClosingPriceChart({
   symbol,
-  transactions,
+  transactions = [],
+  title = 'Closing price & purchase points',
+  subtitle = 'Compare your buy prices against daily PSX closing prices.',
 }: {
   symbol: string
-  transactions: Transaction[]
+  transactions?: Transaction[]
+  title?: string
+  subtitle?: string
 }) {
   const today = isoDate(new Date())
   const [preset, setPreset] = useState<RangePreset>('30')
@@ -160,9 +164,9 @@ export function HoldingClosingPriceChart({
         sx={{ mb: 1.5 }}
       >
         <Box>
-          <Typography variant="subtitle2">Closing price & purchase points</Typography>
+          <Typography variant="subtitle2">{title}</Typography>
           <Typography variant="caption" color="text.secondary">
-            Compare your buy prices against daily PSX closing prices.
+            {subtitle}
           </Typography>
         </Box>
         <FormControl size="small" sx={{ minWidth: 130 }}>

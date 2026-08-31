@@ -6,7 +6,9 @@ import {
   Card,
   CardContent,
   Chip,
+  FormControlLabel,
   Stack,
+  Switch,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -18,6 +20,7 @@ import {
   computeCustomBucketMetrics,
   computeTopNIndexMetrics,
   getTopNSymbolsFromConstituents,
+  shouldHoldCustomSymbol,
   type IndexPortfolioRule,
   type PortfolioSettings,
   type RestDistribution,
@@ -30,17 +33,30 @@ const BENCHMARK_INDEXES: BenchmarkIndex[] = ['KMI30', 'KSE100']
 function CustomBucketSection({
   rule,
   holdings,
+  constituents,
   topNSymbols,
+  watchlistSymbols,
+  heldSymbols,
   onChange,
 }: {
   rule: IndexPortfolioRule
   holdings: Holding[]
+  constituents: IndexConstituent[]
   topNSymbols: Set<string>
+  watchlistSymbols: string[]
+  heldSymbols: Set<string>
   onChange: (patch: Partial<IndexPortfolioRule>) => void
 }) {
   const metrics = useMemo(
-    () => computeCustomBucketMetrics(holdings, rule, topNSymbols),
-    [holdings, rule, topNSymbols],
+    () =>
+      computeCustomBucketMetrics(
+        holdings,
+        rule,
+        topNSymbols,
+        constituents,
+        watchlistSymbols,
+      ),
+    [holdings, rule, topNSymbols, constituents, watchlistSymbols],
   )
 
   const setCustomWeight = (symbol: string, value: number) => {
@@ -49,10 +65,29 @@ function CustomBucketSection({
     })
   }
 
-  const customSum = metrics.symbols.reduce(
+  const setShouldHold = (symbol: string, hold: boolean) => {
+    onChange({
+      customRestShouldHold: { ...rule.customRestShouldHold, [symbol]: hold },
+    })
+  }
+
+  const heldCustom = metrics.symbols.filter((s) => shouldHoldCustomSymbol(rule, s))
+  const customSum = heldCustom.reduce(
     (sum, sym) => sum + (rule.customRestWeights[sym] ?? 0),
     0,
   )
+
+  const symbolMeta = (symbol: string) => {
+    const held = heldSymbols.has(symbol)
+    const inIndex = constituents.some((c) => c.symbol === symbol)
+    const onWatch = watchlistSymbols.includes(symbol)
+    const parts: string[] = []
+    if (held) parts.push('held')
+    else if (onWatch) parts.push('watchlist')
+    if (inIndex && !topNSymbols.has(symbol)) parts.push('index ex-Top N')
+    else if (!inIndex) parts.push('off-index')
+    return parts.join(' · ')
+  }
 
   return (
     <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'grey.50' }}>
@@ -66,61 +101,103 @@ function CustomBucketSection({
           value={rule.restDistribution}
           onChange={(_, v) => v && onChange({ restDistribution: v as RestDistribution })}
         >
-          <ToggleButton value="equal">Equal</ToggleButton>
-          <ToggleButton value="custom">Custom</ToggleButton>
+          <ToggleButton value="equal">Auto (A/B)</ToggleButton>
+          <ToggleButton value="custom">Override %</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
 
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-        Remaining {formatPct(100 - rule.topNBudgetPct, 0)} split across{' '}
-        <Typography component="span" variant="caption" color="text.primary">
-          {metrics.symbolCount}
-        </Typography>{' '}
-        owned holding(s) outside top {rule.topNCount} (includes off-index).
-        {metrics.symbolCount > 0 && rule.restDistribution === 'equal' && (
-          <Typography component="span" variant="caption" color="success.main">
-            {' '}
-            → {metrics.equalWeightPct.toFixed(2)}% each
-          </Typography>
-        )}
+        Remaining {formatPct(100 - rule.topNBudgetPct, 0)}: Group A (index, outside top{' '}
+        {rule.topNCount}) by index weight among rest-of-index; leftover equally to Group B
+        (off-index holdings + non-held watchlist). Turn off “Hold” to set a 0% preferred target.
       </Typography>
 
-      {metrics.symbolCount === 0 ? (
+      {metrics.symbols.length === 0 ? (
         <Typography variant="caption" color="text.secondary">
-          No custom holdings yet — add positions outside top N.
+          No custom holdings or watchlist symbols outside top N yet.
         </Typography>
-      ) : rule.restDistribution === 'custom' ? (
-        <Stack spacing={1.5}>
-          {metrics.symbols.map((symbol) => (
-            <Stack key={symbol} direction="row" alignItems="center" spacing={1.5}>
-              <Typography variant="body2" fontWeight={600} sx={{ width: 64 }}>
-                {symbol}
-              </Typography>
-              <TextField
-                type="number"
-                size="small"
-                inputProps={{ min: 0, max: 100, step: 0.1 }}
-                value={rule.customRestWeights[symbol] ?? 0}
-                onChange={(e) => setCustomWeight(symbol, Number(e.target.value))}
-                sx={{ width: 96 }}
-              />
-              <Typography variant="caption" color="text.secondary">
-                % of remainder
-              </Typography>
-            </Stack>
-          ))}
-          <Typography
-            variant="caption"
-            color={Math.abs(customSum - 100) < 0.01 ? 'success.main' : 'warning.main'}
-          >
-            Weights sum: {customSum.toFixed(1)}% (target 100%)
-          </Typography>
-        </Stack>
       ) : (
-        <Stack direction="row" flexWrap="wrap" gap={0.75}>
-          {metrics.symbols.map((symbol) => (
-            <Chip key={symbol} size="small" label={symbol} color="warning" variant="outlined" />
-          ))}
+        <Stack spacing={1.5}>
+          {metrics.symbols.map((symbol) => {
+            const hold = shouldHoldCustomSymbol(rule, symbol)
+            const autoPct = metrics.autoRestShares[symbol] ?? 0
+            return (
+              <Stack
+                key={symbol}
+                direction={{ xs: 'column', sm: 'row' }}
+                alignItems={{ sm: 'center' }}
+                spacing={1}
+                sx={{ opacity: hold ? 1 : 0.55 }}
+              >
+                <Typography variant="body2" fontWeight={600} sx={{ width: 72 }}>
+                  {symbol}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 120 }}>
+                  {symbolMeta(symbol)}
+                  {rule.restDistribution === 'equal' && hold && (
+                    <> · auto {autoPct.toFixed(2)}% of portfolio</>
+                  )}
+                </Typography>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={hold}
+                      onChange={(e) => setShouldHold(symbol, e.target.checked)}
+                    />
+                  }
+                  label="Hold"
+                  sx={{ mr: 0, '& .MuiFormControlLabel-label': { fontSize: 12 } }}
+                />
+                {rule.restDistribution === 'custom' && (
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <TextField
+                      type="number"
+                      size="small"
+                      disabled={!hold}
+                      inputProps={{ min: 0, max: 100, step: 0.1 }}
+                      value={rule.customRestWeights[symbol] ?? 0}
+                      onChange={(e) => setCustomWeight(symbol, Number(e.target.value))}
+                      sx={{ width: 88 }}
+                    />
+                    <Typography variant="caption" color="text.secondary">
+                      % rem.
+                    </Typography>
+                  </Stack>
+                )}
+              </Stack>
+            )
+          })}
+          {rule.restDistribution === 'custom' && (
+            <Typography
+              variant="caption"
+              color={Math.abs(customSum - 100) < 0.01 ? 'success.main' : 'warning.main'}
+            >
+              Held weights sum: {customSum.toFixed(1)}% of remainder (target 100%)
+            </Typography>
+          )}
+          {rule.restDistribution === 'equal' && (
+            <Stack direction="row" flexWrap="wrap" gap={0.75}>
+              {metrics.groupA.map((symbol) => (
+                <Chip
+                  key={`a-${symbol}`}
+                  size="small"
+                  label={`${symbol} A`}
+                  color="info"
+                  variant="outlined"
+                />
+              ))}
+              {metrics.groupB.map((symbol) => (
+                <Chip
+                  key={`b-${symbol}`}
+                  size="small"
+                  label={`${symbol} B`}
+                  color="warning"
+                  variant="outlined"
+                />
+              ))}
+            </Stack>
+          )}
         </Stack>
       )}
     </Box>
@@ -132,12 +209,16 @@ function IndexRuleCard({
   rule,
   constituents,
   holdings,
+  watchlistSymbols,
+  heldSymbols,
   onChange,
 }: {
   indexCode: BenchmarkIndex
   rule: IndexPortfolioRule
   constituents: IndexConstituent[]
   holdings: Holding[]
+  watchlistSymbols: string[]
+  heldSymbols: Set<string>
   onChange: (patch: Partial<IndexPortfolioRule>) => void
 }) {
   const metrics = useMemo(
@@ -205,7 +286,10 @@ function IndexRuleCard({
               <CustomBucketSection
                 rule={rule}
                 holdings={holdings}
+                constituents={constituents}
                 topNSymbols={topNSymbols}
+                watchlistSymbols={watchlistSymbols}
+                heldSymbols={heldSymbols}
                 onChange={onChange}
               />
             </>
@@ -222,6 +306,7 @@ export function SettingsPage() {
     portfolioSettings,
     constituentsByIndex,
     holdings,
+    watchlist,
     settingsSaving,
     savePortfolioSettings,
   } = usePortfolioContext()
@@ -233,6 +318,15 @@ export function SettingsPage() {
   useEffect(() => {
     setDraft(portfolioSettings)
   }, [portfolioSettings])
+
+  const watchlistSymbols = useMemo(
+    () => watchlist.map((row) => row.symbol.replace(/XD$/i, '').trim().toUpperCase()),
+    [watchlist],
+  )
+  const heldSymbols = useMemo(
+    () => new Set(holdings.filter((h) => h.quantity > 0).map((h) => h.symbol)),
+    [holdings],
+  )
 
   const updateRule = (code: BenchmarkIndex, patch: Partial<IndexPortfolioRule>) => {
     setDraft((prev) => ({
@@ -258,6 +352,17 @@ export function SettingsPage() {
   if (loading) return <Typography color="text.secondary">Loading…</Typography>
 
   const primaryRule = draft.rules[draft.primaryIndex]
+  const primaryTopN = getTopNSymbolsFromConstituents(
+    constituentsByIndex[draft.primaryIndex],
+    primaryRule.topNCount,
+  )
+  const primaryCustom = computeCustomBucketMetrics(
+    holdings,
+    primaryRule,
+    primaryTopN,
+    constituentsByIndex[draft.primaryIndex],
+    watchlistSymbols,
+  )
 
   return (
     <Stack spacing={3}>
@@ -265,8 +370,9 @@ export function SettingsPage() {
         <Box>
           <Typography variant="h5">Settings</Typography>
           <Typography variant="body2" color="text.secondary">
-            Top N gets a budget share; the remainder goes to your other holdings (including
-            off-index).
+            Top N gets a budget share; the remainder goes to holdings outside Top N and non-held
+            watchlist (Group A by index weight, Group B equal). Watchlist Compare uses KMI-30
+            first, then KSE-100.
           </Typography>
         </Box>
         <Button variant="contained" disabled={settingsSaving} onClick={handleSave}>
@@ -276,7 +382,7 @@ export function SettingsPage() {
 
       {saveError && <Alert severity="error">{saveError}</Alert>}
       {saved && (
-        <Alert severity="success">Settings saved. Planner will use the new rules.</Alert>
+        <Alert severity="success">Settings saved. Planner and Compare use the new rules.</Alert>
       )}
 
       <Card>
@@ -304,16 +410,8 @@ export function SettingsPage() {
           </ToggleButtonGroup>
           <Typography variant="body2" color="text.secondary">
             {formatPct(primaryRule.topNBudgetPct, 0)} to top {primaryRule.topNCount} ·{' '}
-            {formatPct(100 - primaryRule.topNBudgetPct, 0)} to custom holdings (
-            {computeCustomBucketMetrics(
-              holdings,
-              primaryRule,
-              getTopNSymbolsFromConstituents(
-                constituentsByIndex[draft.primaryIndex],
-                primaryRule.topNCount,
-              ),
-            ).symbolCount}{' '}
-            symbols)
+            {formatPct(100 - primaryRule.topNBudgetPct, 0)} to custom (
+            {primaryCustom.symbolCount} held for target · {primaryCustom.symbols.length} in bucket)
           </Typography>
         </CardContent>
       </Card>
@@ -326,6 +424,8 @@ export function SettingsPage() {
               rule={draft.rules[code]}
               constituents={constituentsByIndex[code]}
               holdings={holdings}
+              watchlistSymbols={watchlistSymbols}
+              heldSymbols={heldSymbols}
               onChange={(patch) => updateRule(code, patch)}
             />
           </Box>

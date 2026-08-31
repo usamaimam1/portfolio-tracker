@@ -26,6 +26,7 @@ import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined'
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { formatPkr } from '../lib/portfolio'
@@ -34,6 +35,7 @@ import { DRAWER_WIDTH } from '../theme'
 const nav = [
   { to: '/', label: 'Dashboard', icon: <DashboardOutlinedIcon /> },
   { to: '/portfolio', label: 'Holdings', icon: <AccountBalanceWalletOutlinedIcon /> },
+  { to: '/watchlist', label: 'Watchlist', icon: <VisibilityOutlinedIcon /> },
   { to: '/transactions', label: 'Transactions', icon: <ReceiptLongOutlinedIcon /> },
   { to: '/brokers', label: 'Brokers', icon: <StorefrontOutlinedIcon /> },
   { to: '/owners', label: 'Portfolio owners', icon: <GroupsOutlinedIcon /> },
