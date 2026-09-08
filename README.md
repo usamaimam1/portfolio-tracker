@@ -16,6 +16,11 @@ Track your Pakistan Stock Exchange investments against **KMI-30** and **KSE-100*
 2. Run migrations in `supabase/migrations/` via SQL Editor or `supabase db push`
 3. Enable Email auth under Authentication → Providers
 4. Copy your project URL and anon key into `.env.local`
+5. Under **Authentication → URL configuration**, add redirect URLs:
+   - `http://localhost:5173/reset-password` (Vite)
+   - `http://localhost:8888/reset-password` (Netlify Dev)
+   - `https://your-site.netlify.app/reset-password` (production)
+   Site URL should match your deployed origin.
 
 ### 2. Local development
 
@@ -27,17 +32,22 @@ cp .env.example .env.local
 npm install
 ```
 
-**App only** (no index sync):
+**App only** (no index / watchlist price sync):
 
 ```bash
 npm run dev
 ```
 
-**App + index sync** (Netlify dev proxies `/api` to the function):
+**App + Netlify functions** (required for market sync and live watchlist prices):
 
 ```bash
-netlify dev
+npm run dev:netlify
+# equivalent: npx --yes netlify-cli dev
 ```
+
+No global Netlify CLI install needed — the script uses `npx`. First run may take a minute to download the CLI.
+
+`npm run dev` proxies `/api/*` to `localhost:8888`. If that port is empty you will see `ECONNREFUSED` for `/api/sync-watchlist-prices` and `/api/sync-indexes`.
 
 ### 3. Deploy to Netlify
 

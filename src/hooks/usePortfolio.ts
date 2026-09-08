@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { invokeSyncIndexes } from '../lib/sync-indexes'
+import { invokeSyncWatchlistPrices } from '../lib/sync-watchlist-prices'
 import {
   hashFileContent,
   parseBrokerCsv,
@@ -676,6 +677,44 @@ export function usePortfolio(userId: string | undefined) {
     return { error: deleteError?.message ?? null }
   }
 
+  const refreshPrices = useCallback(async () => {
+    const { data, error: priceError } = await supabase.from('stock_prices').select('*')
+    if (priceError) {
+      setError(priceError.message)
+      return { error: priceError.message }
+    }
+    setPrices(
+      ((data as StockPrice[]) ?? []).map((p) => ({
+        ...p,
+        shariah_compliant: p.shariah_compliant ?? false,
+      })),
+    )
+    return { error: null as string | null }
+  }, [])
+
+  const watchlistRef = useRef(watchlist)
+  watchlistRef.current = watchlist
+
+  const refreshWatchlistPrices = useCallback(
+    async (symbols?: string[]) => {
+      const list =
+        symbols && symbols.length > 0
+          ? symbols
+          : watchlistRef.current.map((row) => normalizeSymbol(row.symbol))
+      if (list.length === 0) return { error: null as string | null, updated: 0 }
+
+      try {
+        const result = await invokeSyncWatchlistPrices(list)
+        await refreshPrices()
+        return { error: null as string | null, updated: result.updated }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'Failed to refresh watchlist prices'
+        return { error: message, updated: 0 }
+      }
+    },
+    [refreshPrices],
+  )
+
   const runSync = async (mode: SyncMode) => {
     setSyncing(mode)
     setError(null)
@@ -796,5 +835,7 @@ export function usePortfolio(userId: string | undefined) {
     savePortfolioSettings,
     saveReportSettings,
     refresh,
+    refreshPrices,
+    refreshWatchlistPrices,
   }
 }

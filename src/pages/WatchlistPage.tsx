@@ -99,6 +99,7 @@ export function WatchlistPage() {
     loading,
     upsertWatchlistItem,
     deleteWatchlistItem,
+    refreshWatchlistPrices,
   } = usePortfolioContext()
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -110,6 +111,7 @@ export function WatchlistPage() {
   const [allShrConstituents, setAllShrConstituents] = useState<IndexConstituent[]>([])
   const [kmiAllShrConstituents, setKmiAllShrConstituents] = useState<IndexConstituent[]>([])
   const [psxDirectory, setPsxDirectory] = useState<Map<string, PsxSymbolMeta>>(new Map())
+  const [pricesRefreshing, setPricesRefreshing] = useState(false)
   const { sortKey, sortDir, toggle, sort } = useTableSort<WatchSortKey>('weight', 'desc')
 
   useEffect(() => {
@@ -128,6 +130,67 @@ export function WatchlistPage() {
       active = false
     }
   }, [])
+
+  // Pull live PSX quotes for watchlist symbols whenever this page is focused.
+  const watchlistSymbolsKey = useMemo(
+    () =>
+      watchlist
+        .map((row) => normalizeSymbol(row.symbol))
+        .sort()
+        .join(','),
+    [watchlist],
+  )
+
+  useEffect(() => {
+    if (loading) return
+
+    let cancelled = false
+    let lastFetchAt = 0
+    const MIN_INTERVAL_MS = 60_000
+    const symbols = watchlistSymbolsKey ? watchlistSymbolsKey.split(',') : []
+
+    const run = async (reason: 'mount' | 'focus') => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      if (symbols.length === 0) return
+      const now = Date.now()
+      if (reason === 'focus' && now - lastFetchAt < MIN_INTERVAL_MS) return
+      lastFetchAt = now
+
+      setPricesRefreshing(true)
+      const result = await refreshWatchlistPrices(symbols)
+      if (cancelled) return
+      setPricesRefreshing(false)
+
+      if (result.error) {
+        // Mount/focus refresh should not block the page when Netlify functions aren't running.
+        if (/netlify dev/i.test(result.error)) {
+          console.warn(result.error)
+        } else {
+          setError(result.error)
+        }
+        return
+      }
+      if (result.updated > 0 && reason === 'focus') {
+        setMessage(
+          `Updated prices for ${result.updated} watchlist symbol${result.updated === 1 ? '' : 's'}.`,
+        )
+      }
+    }
+
+    void run('mount')
+
+    const onFocus = () => {
+      void run('focus')
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [loading, refreshWatchlistPrices, watchlistSymbolsKey])
 
   const priceMap = useMemo(() => {
     const map = new Map(prices.map((p) => [normalizeSymbol(p.symbol), p]))
@@ -457,10 +520,15 @@ export function WatchlistPage() {
           alignItems={{ xs: 'stretch', sm: 'flex-start' }}
         >
           <Box>
-            <Typography variant="h5">Watchlist</Typography>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <Typography variant="h5">Watchlist</Typography>
+              {pricesRefreshing && (
+                <Chip size="small" label="Refreshing prices…" color="info" variant="outlined" />
+              )}
+            </Stack>
             <Typography variant="body2" color="text.secondary">
-              Track listings you are considering. Click a row for price history. Toggle Plan, then
-              enable “Include watchlist” on the{' '}
+              Track listings you are considering. Prices refresh when you open this page. Click a row
+              for price history. Toggle Plan, then enable “Include watchlist” on the{' '}
               <Link component={RouterLink} to="/planner">
                 Planner
               </Link>{' '}

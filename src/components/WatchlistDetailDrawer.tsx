@@ -75,7 +75,7 @@ export function WatchlistDetailDrawer({
       .select('price_date, close_price')
       .eq('symbol', normalizeSymbol(item.symbol))
       .order('price_date', { ascending: false })
-      .limit(30)
+      .limit(45)
       .then(({ data, error }) => {
         if (!active) return
         if (error) {
@@ -93,7 +93,7 @@ export function WatchlistDetailDrawer({
     return () => {
       active = false
     }
-  }, [item?.symbol, open])
+  }, [item, open, price?.updated_at])
 
   const trendColor =
     move == null ? 'text.secondary' : move.pct >= 0 ? 'success.main' : 'error.main'

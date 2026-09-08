@@ -6,6 +6,7 @@ import { ComparePage } from './pages/ComparePage'
 import { DashboardPage } from './pages/DashboardPage'
 import { IndexesPage } from './pages/IndexesPage'
 import { LoginPage } from './pages/LoginPage'
+import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { PlannerPage } from './pages/PlannerPage'
 import { PortfolioPage } from './pages/PortfolioPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -18,7 +19,7 @@ import { Box, CircularProgress } from '@mui/material'
 import { appTheme } from './theme'
 
 function ProtectedRoutes() {
-  const { user, authLoading } = usePortfolioContext()
+  const { user, authLoading, passwordRecovery } = usePortfolioContext()
 
   if (authLoading) {
     return (
@@ -29,6 +30,7 @@ function ProtectedRoutes() {
   }
 
   if (!user) return <Navigate to="/login" replace />
+  if (passwordRecovery) return <Navigate to="/reset-password" replace />
 
   return (
     <Routes>
@@ -57,6 +59,7 @@ export default function App() {
         <PortfolioProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/*" element={<ProtectedRoutes />} />
           </Routes>
         </PortfolioProvider>

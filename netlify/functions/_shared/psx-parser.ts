@@ -87,3 +87,134 @@ export async function fetchIndexRows(url: string): Promise<ParsedRow[]> {
   if (rows.length === 0) throw new Error(`No constituents parsed from ${url}`)
   return rows
 }
+
+export interface SymbolQuote {
+  symbol: string
+  price: number
+  prev_close: number | null
+  volume: number | null
+  /** Recent EOD closes, oldest → newest (for history upsert). */
+  eodHistory: Array<{ price_date: string; close_price: number }>
+}
+
+type TimeseriesPayload = {
+  status?: number
+  data?: Array<Array<number | string>>
+}
+
+function karachiDateFromEpoch(epochSeconds: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(epochSeconds * 1000))
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  return `${value.year}-${value.month}-${value.day}`
+}
+
+async function fetchTimeseries(kind: 'int' | 'eod', symbol: string): Promise<TimeseriesPayload> {
+  const url = `https://dps.psx.com.pk/timeseries/${kind}/${encodeURIComponent(symbol)}`
+  const res = await fetch(url, {
+    headers: {
+      ...PSX_FETCH_HEADERS,
+      Accept: 'application/json,text/plain,*/*',
+    },
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${kind} timeseries for ${symbol}: ${res.status}`)
+  }
+  return (await res.json()) as TimeseriesPayload
+}
+
+/** Latest quote from PSX intraday ticks, with EOD fallback + recent history. */
+export async function fetchSymbolQuote(
+  symbol: string,
+  historyDays = 45,
+): Promise<SymbolQuote | null> {
+  const normalized = normalizeSymbol(symbol)
+  if (!normalized) return null
+
+  const [intResult, eodResult] = await Promise.allSettled([
+    fetchTimeseries('int', normalized),
+    fetchTimeseries('eod', normalized),
+  ])
+
+  const intData =
+    intResult.status === 'fulfilled' && Array.isArray(intResult.value.data)
+      ? intResult.value.data
+      : []
+  const eodData =
+    eodResult.status === 'fulfilled' && Array.isArray(eodResult.value.data)
+      ? eodResult.value.data
+      : []
+
+  const latestInt = intData[0]
+  const latestEod = eodData[0]
+  const priorEod = eodData[1]
+
+  const price =
+    latestInt && Number.isFinite(Number(latestInt[1]))
+      ? Number(latestInt[1])
+      : latestEod && Number.isFinite(Number(latestEod[1]))
+        ? Number(latestEod[1])
+        : NaN
+
+  if (!Number.isFinite(price)) return null
+
+  const prev_close =
+    priorEod && Number.isFinite(Number(priorEod[1]))
+      ? Number(priorEod[1])
+      : latestEod && Number.isFinite(Number(latestEod[1])) && latestInt
+        ? Number(latestEod[1])
+        : null
+
+  const volume =
+    latestInt && Number.isFinite(Number(latestInt[2]))
+      ? Number(latestInt[2])
+      : latestEod && Number.isFinite(Number(latestEod[2]))
+        ? Number(latestEod[2])
+        : null
+
+  // EOD is newest-first; take recent days and reverse to oldest→newest.
+  const eodHistory = eodData
+    .slice(0, Math.max(1, historyDays))
+    .map((row) => {
+      const epoch = Number(row[0])
+      const close = Number(row[1])
+      if (!Number.isFinite(epoch) || !Number.isFinite(close)) return null
+      return { price_date: karachiDateFromEpoch(epoch), close_price: close }
+    })
+    .filter((row): row is { price_date: string; close_price: number } => row != null)
+    .reverse()
+
+  return {
+    symbol: normalized,
+    price,
+    prev_close,
+    volume,
+    eodHistory,
+  }
+}
+
+export async function fetchSymbolQuotes(
+  symbols: string[],
+  options?: { concurrency?: number; historyDays?: number },
+): Promise<SymbolQuote[]> {
+  const unique = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))]
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? 6, 10))
+  const historyDays = options?.historyDays ?? 45
+  const quotes: SymbolQuote[] = []
+
+  for (let i = 0; i < unique.length; i += concurrency) {
+    const batch = unique.slice(i, i + concurrency)
+    const settled = await Promise.allSettled(
+      batch.map((symbol) => fetchSymbolQuote(symbol, historyDays)),
+    )
+    for (const result of settled) {
+      if (result.status === 'fulfilled' && result.value) quotes.push(result.value)
+    }
+  }
+
+  return quotes
+}
