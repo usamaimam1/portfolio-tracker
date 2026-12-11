@@ -159,7 +159,10 @@ export function ReviewPage() {
       <Stack direction="row" spacing={1} mb={3} flexWrap="wrap" useFlexGap>
         <Chip label={`${counts.facts} unverified facts`} size="small" />
         <Chip label={`${counts.claims} unreviewed claims`} size="small" />
-        <Chip label={`${counts.theses} draft theses`} size="small" />
+        <Chip
+          label={`${counts.theses} draft ${counts.theses === 1 ? 'thesis' : 'theses'}`}
+          size="small"
+        />
         <Chip
           label={`${counts.checks} failed checks`}
           size="small"
@@ -198,6 +201,42 @@ export function ReviewPage() {
         ))}
       </Stack>
     </Box>
+  )
+}
+
+function ThesisMarkdown({ markdown }: { markdown: string }) {
+  const blocks = markdown.split('\n').filter((line) => line.trim())
+  return (
+    <>
+      {blocks.map((line, index) => {
+        if (line.startsWith('### ')) {
+          return (
+            <Typography key={index} variant="subtitle2" fontWeight={700} mt={1}>
+              {line.slice(4)}
+            </Typography>
+          )
+        }
+        if (line.startsWith('## ')) {
+          return (
+            <Typography key={index} variant="subtitle1" fontWeight={700} mt={1.5}>
+              {line.slice(3)}
+            </Typography>
+          )
+        }
+        if (line.startsWith('- ')) {
+          return (
+            <Typography key={index} variant="body2" sx={{ pl: 2 }}>
+              • {line.slice(2)}
+            </Typography>
+          )
+        }
+        return (
+          <Typography key={index} variant="body2" paragraph sx={{ mb: 1 }}>
+            {line}
+          </Typography>
+        )
+      })}
+    </>
   )
 }
 
@@ -290,6 +329,7 @@ function CompanyCard({
                     <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                       <Chip size="small" color={stanceColour(claim.stance)} label={claim.stance} />
                       <Typography variant="caption" color="text.secondary">
+                        {document?.title ? `${document.title.slice(0, 44)} · ` : ''}
                         {claim.kind}
                         {claim.start_seconds !== null ? (
                           <>
@@ -345,11 +385,7 @@ function CompanyCard({
                   as of {thesis.as_of}
                 </Typography>
                 <Box
-                  component="pre"
                   sx={{
-                    whiteSpace: 'pre-wrap',
-                    fontFamily: 'inherit',
-                    fontSize: 13,
                     bgcolor: 'action.hover',
                     borderRadius: 1,
                     p: 2,
@@ -358,7 +394,7 @@ function CompanyCard({
                     overflow: 'auto',
                   }}
                 >
-                  {thesis.markdown}
+                  <ThesisMarkdown markdown={thesis.markdown} />
                 </Box>
                 <Button
                   size="small"
