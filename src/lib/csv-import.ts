@@ -232,7 +232,15 @@ export function toImportPayload(
   row: CsvImportRow,
   tradeDateOverride?: string | null,
 ): CsvImportPayload {
-  const fees = row.cvtWht + row.salesTax + row.cdcCharges + row.advanceTax
+  const fees =
+    row.commissionAmount +
+    row.cvtWht +
+    row.secpLaga +
+    row.psxLaga +
+    row.salesTax +
+    row.nccpl +
+    row.advanceTax +
+    row.cdcCharges
   const tradeDate = tradeDateOverride || row.tradeDate
 
   return {
@@ -265,12 +273,21 @@ export async function hashFileContent(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-export function summarizeUserFees(tx: Pick<CsvImportPayload, 'cvt_wht' | 'sales_tax' | 'cdc_charges' | 'advance_tax'>): number {
+export function summarizeUserFees(
+  tx: Pick<
+    CsvImportPayload,
+    | 'commission_amount'
+    | 'cvt_wht'
+    | 'secp_laga'
+    | 'psx_laga'
+    | 'sales_tax'
+    | 'nccpl'
+    | 'advance_tax'
+    | 'cdc_charges'
+  >,
+): number {
   return userTransactionFees({
     fees: 0,
-    cvt_wht: tx.cvt_wht,
-    sales_tax: tx.sales_tax,
-    cdc_charges: tx.cdc_charges,
-    advance_tax: tx.advance_tax,
+    ...tx,
   } as Parameters<typeof userTransactionFees>[0])
 }
