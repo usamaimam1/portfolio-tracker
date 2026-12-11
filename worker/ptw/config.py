@@ -50,6 +50,8 @@ class Settings:
     max_download_bytes: int = 20 * 1024 * 1024
     max_pages: int = 800
     poll_seconds: int = 5
+    # Facts are user-scoped; jobs without a requester fall back to this account.
+    facts_owner_user_id: str | None = None
 
     @property
     def rest_url(self) -> str:
@@ -85,4 +87,5 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         max_download_bytes=_int('PSX_MAX_DOWNLOAD_BYTES', 20 * 1024 * 1024),
         max_pages=_int('WORKER_MAX_PAGES', 800),
         poll_seconds=_int('WORKER_POLL_SECONDS', 5),
+        facts_owner_user_id=os.environ.get('FACTS_OWNER_USER_ID') or None,
     )

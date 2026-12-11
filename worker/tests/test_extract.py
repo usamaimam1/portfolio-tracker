@@ -1,0 +1,282 @@
+"""Extraction and accounting-identity checks against the real FFC statements.
+
+The page text comes from `statement_fixtures.py`, captured from the parsed
+annual report, so these tests fail when the rules stop matching real filings.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from ptw import extract
+
+from .statement_fixtures import (
+    CASH_FLOWS,
+    PROFIT_OR_LOSS,
+    Q1_PROFIT_OR_LOSS,
+    Q1_SFP_ASSETS,
+    Q1_SFP_EQUITY,
+    SFP_ASSETS,
+    SFP_EQUITY,
+)
+
+PAGES = [
+    {'page_no': 308, 'text': SFP_EQUITY},
+    {'page_no': 309, 'text': SFP_ASSETS},
+    {'page_no': 310, 'text': PROFIT_OR_LOSS},
+    {'page_no': 312, 'text': CASH_FLOWS},
+]
+
+Q1_PAGES = [
+    {'page_no': 12, 'text': Q1_SFP_EQUITY},
+    {'page_no': 13, 'text': Q1_SFP_ASSETS},
+    {'page_no': 14, 'text': Q1_PROFIT_OR_LOSS},
+]
+
+
+def facts_by_item() -> dict[str, float]:
+    result = extract.extract_statement_facts(PAGES, symbol='FFC', document_id='doc-1')
+    return {fact['line_item']: fact['value'] for fact in result.facts}
+
+
+# --------------------------------------------------------------- page level
+def test_classify_page_recognises_each_statement():
+    assert extract.classify_page(SFP_EQUITY) == 'BS'
+    assert extract.classify_page(PROFIT_OR_LOSS) == 'IS'
+    assert extract.classify_page(CASH_FLOWS) == 'CF'
+    assert extract.classify_page('Notes to the financial statements\n1. Legal status') is None
+
+
+def test_statement_segments_attach_the_assets_half_to_the_balance_sheet():
+    segments = extract.statement_segments(PAGES)
+    assert segments == {308: 'BS', 309: 'BS', 310: 'IS', 312: 'CF'}
+
+
+def test_detect_unit_reads_rupees_in_thousands():
+    segments = extract.statement_segments(PAGES)
+    assert extract.detect_unit(PAGES, segments) == 'PKR_000'
+
+
+def test_parse_period_from_statement_header():
+    assert extract.parse_period(PROFIT_OR_LOSS) == date(2025, 12, 31)
+    assert extract.parse_period(SFP_EQUITY) == date(2025, 12, 31)
+    assert extract.parse_period('Note 1 Legal status') is None
+
+
+# ---------------------------------------------------------------- line level
+def test_parse_row_drops_the_note_reference():
+    label, values = extract.parse_row('Turnover – net 27 432,410,443 373,536,920')
+    assert label == 'Turnover – net'
+    assert values == [432410443.0, 373536920.0]
+
+
+def test_parse_row_reads_parentheses_as_negative():
+    label, values = extract.parse_row('Cost of sales 28 (301,799,729) (246,364,351)')
+    assert label == 'Cost of sales'
+    assert values == [-301799729.0, -246364351.0]
+
+
+def test_parse_row_keeps_decimal_values():
+    line = 'Earnings per share – basic and diluted (Rupees) 35 51.69 45.49'
+    label, values = extract.parse_row(line)
+    assert label == 'Earnings per share – basic and diluted (Rupees)'
+    assert values == [51.69, 45.49]
+
+
+def test_parse_row_does_not_mistake_a_decimal_note_reference_for_a_column():
+    label, values = extract.parse_row(
+        'Cash and cash equivalents at end of the year 26.6 163,308,997 176,715,058'
+    )
+    assert label == 'Cash and cash equivalents at end of the year'
+    assert values == [163308997.0, 176715058.0]
+
+
+def test_parse_row_has_no_values_on_a_heading_line():
+    assert extract.parse_row('CASH FLOWS FROM OPERATING ACTIVITIES') is None
+
+
+def test_iter_statement_rows_joins_a_wrapped_label():
+    labels = [label for label, _ in extract.iter_statement_rows(SFP_EQUITY)]
+    assert 'Surplus on remeasurement of investments to fair value - net' in labels
+
+
+def test_match_line_item_ignores_case_and_leading_dashes():
+    assert extract.match_line_item('GROSS PROFIT', 'IS') == 'gross_profit'
+    assert extract.match_line_item('– Other income', 'IS') == 'other_income'
+    assert extract.match_line_item('Note 4', 'IS') is None
+
+
+# ------------------------------------------------------------------ extraction
+def test_extracts_the_headline_numbers():
+    values = facts_by_item()
+    assert values['revenue'] == 432410443.0
+    assert values['cost_of_sales'] == -301799729.0
+    assert values['gross_profit'] == 130610714.0
+    assert values['profit_before_tax'] == 120855680.0
+    assert values['profit_after_tax'] == 73564267.0
+    assert values['eps'] == 51.69
+    assert values['total_assets'] == 437485133.0
+    assert values['total_equity_and_liabilities'] == 437485133.0
+    assert values['share_capital'] == 14231086.0
+    assert values['surplus_on_remeasurement'] == 53415.0
+
+
+def test_facts_carry_period_unit_and_provenance():
+    result = extract.extract_statement_facts(PAGES, symbol='FFC', document_id='doc-1')
+    by_item = {fact['line_item']: fact for fact in result.facts}
+
+    revenue = by_item['revenue']
+    assert revenue['period_end'] == '2025-12-31'
+    assert revenue['period_kind'] == 'A'
+    assert revenue['fiscal_year'] == 2025
+    assert revenue['statement'] == 'IS'
+    assert revenue['unit'] == 'PKR_000'
+    assert revenue['page_no'] == 310
+    assert revenue['label_raw'] == 'Turnover – net'
+    assert revenue['extractor_version'] == extract.EXTRACTOR_VERSION
+
+    # Earnings per share is rupees, every other line is thousands of rupees.
+    assert by_item['eps']['unit'] == 'PKR'
+    assert by_item['total_assets']['statement'] == 'BS'
+    assert by_item['total_assets']['page_no'] == 309
+
+
+def test_cash_flow_rows_are_extracted():
+    values = facts_by_item()
+    assert values['net_cash_operations'] == 36971083.0
+    assert values['net_cash_investing'] == -2428806.0
+    assert values['dividends_paid'] == -70255954.0
+    assert values['cash_at_end'] == 163308997.0
+
+
+def test_no_statements_means_no_facts_and_a_warning():
+    result = extract.extract_statement_facts(
+        [{'page_no': 1, 'text': 'Chairman’s message\nA good year.'}],
+        symbol='FFC',
+        document_id='doc-1',
+    )
+    assert result.facts == []
+    assert result.warnings
+
+
+# ----------------------------------------------------------------- validation
+def test_every_identity_passes_on_the_real_statements():
+    checks = extract.run_checks(facts_by_item())
+    assert [check['check_name'] for check in checks] == [
+        'gross_profit_identity',
+        'operating_profit_identity',
+        'final_tax_identity',
+        'net_profit_identity',
+        'balance_sheet_identity',
+        'equity_composition',
+    ]
+    assert all(check['status'] == 'pass' for check in checks), checks
+
+
+def test_balance_sheet_identity_catches_a_broken_total():
+    values = facts_by_item()
+    values['total_assets'] += 1_000_000
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+
+    balance = checks['balance_sheet_identity']
+    assert balance['status'] == 'fail'
+    # difference is actual (the line item) minus expected (computed), so an
+    # inflated assets total shows up as negative.
+    assert balance['difference'] == -1_000_000.0
+
+
+def test_gross_profit_identity_catches_a_missing_cost():
+    values = facts_by_item()
+    values.pop('cost_of_sales')
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+
+    assert checks['gross_profit_identity']['status'] == 'skipped'
+    assert 'cost_of_sales' in checks['gross_profit_identity']['detail']
+
+
+def test_equity_composition_needs_the_wrapped_surplus_line():
+    values = facts_by_item()
+    del values['surplus_on_remeasurement']
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+
+    # 53,415 of the balance is unaccounted for, so the check must fail loudly.
+    assert checks['equity_composition']['status'] == 'fail'
+    assert checks['equity_composition']['difference'] == -53415.0
+
+
+def test_confidence_follows_the_checks():
+    result = extract.extract_statement_facts(PAGES, symbol='FFC', document_id='doc-1')
+    values = {fact['line_item']: fact['value'] for fact in result.facts}
+    checks = extract.run_checks(values)
+    extract.apply_confidence(result.facts, checks)
+
+    by_item = {fact['line_item']: fact for fact in result.facts}
+    assert by_item['revenue']['confidence'] == 0.9
+    assert by_item['revenue']['verification'] == 'auto'
+    # Never part of any check, so it keeps the default confidence.
+    assert by_item['dividends_paid']['confidence'] == 0.5
+
+
+def test_a_failing_check_marks_its_facts_for_review():
+    result = extract.extract_statement_facts(PAGES, symbol='FFC', document_id='doc-1')
+    values = {fact['line_item']: fact['value'] for fact in result.facts}
+    values['revenue'] += 1000
+    extract.apply_confidence(result.facts, extract.run_checks(values))
+
+    by_item = {fact['line_item']: fact for fact in result.facts}
+    assert by_item['revenue']['verification'] == 'needs_review'
+    assert by_item['revenue']['confidence'] == 0.2
+    assert by_item['gross_profit']['verification'] == 'needs_review'
+
+
+# ------------------------------------------------------------------ quarterly
+def q1_facts() -> dict[str, float]:
+    result = extract.extract_statement_facts(Q1_PAGES, symbol='FFC', document_id='doc-q1')
+    return {fact['line_item']: fact['value'] for fact in result.facts}
+
+
+def test_condensed_interim_headings_are_recognised():
+    assert extract.classify_page(Q1_SFP_EQUITY) == 'BS'
+    assert extract.classify_page(Q1_PROFIT_OR_LOSS) == 'IS'
+    assert extract.detect_unit(Q1_PAGES, extract.statement_segments(Q1_PAGES)) == 'PKR_000'
+
+
+def test_quarterly_facts_are_tagged_as_a_quarter():
+    result = extract.extract_statement_facts(Q1_PAGES, symbol='FFC', document_id='doc-q1')
+    revenue = next(fact for fact in result.facts if fact['line_item'] == 'revenue')
+
+    assert revenue['period_kind'] == 'Q'
+    assert revenue['quarter'] == 1
+    assert revenue['period_end'] == '2026-03-31'
+    assert revenue['fiscal_year'] == 2026
+    assert revenue['value'] == 95293909.0
+
+
+def test_quarterly_identities_pass():
+    checks = extract.run_checks(q1_facts())
+    statuses = {check['check_name']: check['status'] for check in checks}
+    assert statuses['gross_profit_identity'] == 'pass'
+    assert statuses['net_profit_identity'] == 'pass'
+    assert statuses['balance_sheet_identity'] == 'pass'
+    assert statuses['equity_composition'] == 'pass'
+
+
+def test_bare_taxation_label_is_read_as_a_current_liability():
+    values = q1_facts()
+    assert values['provision_for_taxation_liability'] == 9668355.0
+
+
+def test_six_month_reports_are_refused_rather_than_guessed():
+    half_year = [
+        {
+            'page_no': 1,
+            'text': (
+                'CONDENSED INTERIM STATEMENT OF PROFIT OR LOSS (UN-AUDITED)\n'
+                'For the six month period ended June 30, 2026\n'
+                'Turnover - net 1,000 900 500 450'
+            ),
+        }
+    ]
+    result = extract.extract_statement_facts(half_year, symbol='FFC', document_id='doc-h1')
+    assert result.facts == []
+    assert any('multi-period' in warning for warning in result.warnings)
