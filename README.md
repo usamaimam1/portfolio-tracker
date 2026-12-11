@@ -117,3 +117,4 @@ about six minutes — longer than any Netlify invocation allows. See
 | `/settings` | Top N + custom bucket rules |
 | `/indexes` | Sync PSX data |
 | `/reports` | Downloadable reports + snapshot history |
+| `/review` | Accept or reject extracted facts, video claims and draft theses |

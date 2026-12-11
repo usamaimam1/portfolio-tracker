@@ -94,6 +94,7 @@ class Db:
         *,
         on_conflict: str | None = None,
         ignore_duplicates: bool = False,
+        merge_duplicates: bool = False,
     ) -> list[dict[str, Any]]:
         params = {}
         if on_conflict:
@@ -101,6 +102,8 @@ class Db:
         prefer = ['return=representation']
         if ignore_duplicates:
             prefer.append('resolution=ignore-duplicates')
+        elif merge_duplicates:
+            prefer.append('resolution=merge-duplicates')
         response = self._session().post(
             f'{self.settings.rest_url}/{table}',
             params=params or None,

@@ -397,9 +397,7 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
     for fact in result.facts:
         fact['user_id'] = owner
 
-    db.delete('facts', {'source_document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
-    for batch in chunks(result.facts, 100):
-        db.insert('facts', batch)
+    kept, reset, removed = merge_facts(db, document_id, owner, result.facts)
 
     db.delete('document_checks', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
     if checks:
@@ -429,16 +427,93 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
     )
 
     log.info(
-        'extracted %s: %d facts, %d checks (%d failed)',
+        'extracted %s: %d facts, %d checks (%d failed), %d verified kept, %d re-opened',
         doc.get('symbol'),
         len(result.facts),
         len(checks),
         len(failed),
+        kept,
+        reset,
     )
     return {
         'documentId': document_id,
         'facts': len(result.facts),
+        'verifiedKept': kept,
+        'verificationReset': reset,
+        'removed': removed,
         'unit': result.unit,
         'periodEnd': result.period_end.isoformat(),
         'checks': {check['check_name']: check['status'] for check in checks},
     }
+
+
+# ------------------------------------------------------------ merge on write
+FACT_KEY = ('statement', 'line_item', 'period_end', 'period_kind')
+FACT_CONFLICT = (
+    'user_id,company_symbol,period_end,period_kind,statement,line_item,source_document_id'
+)
+
+
+def _fact_key(row: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(row.get(column)) for column in FACT_KEY)
+
+
+def merge_facts(
+    db: Db, document_id: str, owner: str, facts: list[dict[str, Any]]
+) -> tuple[int, int, int]:
+    """Write extracted facts without erasing a human's verification.
+
+    Re-extracting used to delete every fact for the document, which would throw
+    away work done in the review screen. Instead the rows are upserted on their
+    natural key: an unchanged verified fact keeps its flag, a verified fact whose
+    value moved is re-opened for review, and facts that no longer exist are
+    deleted.
+
+    Returns (kept_verified, reset_to_review, removed).
+    """
+    existing = db.select(
+        'facts',
+        'id, statement, line_item, period_end, period_kind, value, verification',
+        source_document_id=f'eq.{document_id}',
+        user_id=f'eq.{owner}',
+    )
+    by_key = {_fact_key(row): row for row in existing}
+    new_keys = {_fact_key(row) for row in facts}
+
+    # `verification` is deliberately absent: the merge leaves the stored value
+    # alone, so a verified fact survives, and a new fact takes the default.
+    payload = [{key: value for key, value in row.items() if key != 'verification'} for row in facts]
+    for batch in chunks(payload, 100):
+        db.insert('facts', batch, on_conflict=FACT_CONFLICT, merge_duplicates=True)
+
+    reset = 0
+    reopened: set[tuple[str, ...]] = set()
+    for row in facts:
+        key = _fact_key(row)
+        previous = by_key.get(key)
+        if not previous or previous['verification'] != 'verified':
+            continue
+        if float(previous['value']) != float(row['value']):
+            db.update(
+                'facts',
+                {'id': f"eq.{previous['id']}"},
+                {
+                    'verification': 'needs_review',
+                    'verified_by': None,
+                    'verified_at': None,
+                    'updated_at': utc_now(),
+                },
+            )
+            reopened.add(key)
+            reset += 1
+
+    removed = [row['id'] for key, row in by_key.items() if key not in new_keys]
+    for batch in chunks(removed, 100):
+        db.delete('facts', {'id': f'in.({",".join(batch)})'})
+
+    kept = sum(
+        1
+        for key, row in by_key.items()
+        if key in new_keys and key not in reopened and row['verification'] == 'verified'
+    )
+    return kept, reset, len(removed)

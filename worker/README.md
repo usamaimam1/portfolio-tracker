@@ -207,6 +207,13 @@ stay identical to `filingStoragePath` in `netlify/functions/_shared/filings.ts`:
 bucket, and the checksum in the key means a re-published filing lands on a new
 object instead of overwriting the copy the extractor already read.
 
+**Re-extraction never erases a review.** Facts and claims are upserted on their
+natural key instead of deleted and re-inserted: an unchanged verified fact keeps
+its flag and its verifier, a verified fact whose value moved goes back to
+`needs_review` (nothing stays "verified" after the number changes), and rows the
+extractor no longer produces are removed. A verified thesis that would be
+replaced is written as `needs_review` rather than changing under the reader.
+
 **Scanned filings are visible, not silently empty.** A PDF whose pages mostly
 have no text layer is stored anyway and marked `needs_review` with an
 "OCR required" note, because the pages still exist — they just need OCR later.

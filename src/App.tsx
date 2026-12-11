@@ -11,6 +11,7 @@ import { PlannerPage } from './pages/PlannerPage'
 import { PortfolioPage } from './pages/PortfolioPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ReportsPage } from './pages/ReportsPage'
+import { ReviewPage } from './pages/ReviewPage'
 import { TransactionsPage } from './pages/TransactionsPage'
 import { BrokersPage } from './pages/BrokersPage'
 import { OwnersPage } from './pages/OwnersPage'
@@ -46,6 +47,7 @@ function ProtectedRoutes() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="indexes" element={<IndexesPage />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="review" element={<ReviewPage />} />
       </Route>
     </Routes>
   )

@@ -24,6 +24,7 @@ import AutoGraphOutlinedIcon from '@mui/icons-material/AutoGraphOutlined'
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined'
 import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined'
@@ -44,6 +45,7 @@ const nav = [
   { to: '/settings', label: 'Settings', icon: <SettingsOutlinedIcon /> },
   { to: '/indexes', label: 'Index data', icon: <SyncOutlinedIcon /> },
   { to: '/reports', label: 'Reports', icon: <AssessmentOutlinedIcon /> },
+  { to: '/review', label: 'Review queue', icon: <FactCheckOutlinedIcon /> },
 ]
 
 export function Layout() {

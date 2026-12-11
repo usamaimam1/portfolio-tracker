@@ -370,14 +370,7 @@ def handle_extract_claims(db: Db, settings: Settings, job: dict[str, Any]) -> di
     if not claims and errors:
         raise PermanentError(errors[0])
 
-    db.delete('claims', {'source_document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
-    if claims:
-        for batch in chunks(
-            [{**claim, 'user_id': owner, 'source_document_id': document_id,
-              'model': settings.deepseek_model} for claim in claims],
-            100,
-        ):
-            db.insert('claims', batch)
+    kept, removed = upsert_claims(db, document_id, owner, claims, settings.deepseek_model)
 
     db.update(
         'documents',
@@ -385,10 +378,67 @@ def handle_extract_claims(db: Db, settings: Settings, job: dict[str, Any]) -> di
         {'parse_state': 'extracted', 'updated_at': utc_now()},
     )
 
-    log.info('claims %s: %d extracted from %d page(s)', doc.get('title'), len(claims), len(pages))
+    log.info(
+        'claims %s: %d extracted from %d page(s), %d verified kept',
+        doc.get('title'),
+        len(claims),
+        len(pages),
+        kept,
+    )
     return {
         'documentId': document_id,
         'claims': len(claims),
+        'verifiedKept': kept,
+        'removed': removed,
         'pages': min(len(pages), MAX_CHUNKS_PER_DOCUMENT),
         'errors': errors,
     }
+
+
+# ------------------------------------------------------------ merge on write
+CLAIM_CONFLICT = 'user_id,source_document_id,claim'
+
+
+def upsert_claims(
+    db: Db,
+    document_id: str,
+    owner: str,
+    claims: list[dict[str, Any]],
+    model: str,
+) -> tuple[int, int]:
+    """Upsert claims so a re-run does not discard a reviewer's decisions.
+
+    A claim is identified by its text; a claim whose text survived keeps its
+    verification flag, and claims the model no longer produces are deleted.
+
+    Returns (kept_verified, removed).
+    """
+    existing = db.select(
+        'claims',
+        'id, claim, verification',
+        source_document_id=f'eq.{document_id}',
+        user_id=f'eq.{owner}',
+    )
+
+    if claims:
+        payload = [
+            {
+                **{key: value for key, value in claim.items() if key != 'verification'},
+                'user_id': owner,
+                'source_document_id': document_id,
+                'model': model,
+            }
+            for claim in claims
+        ]
+        for batch in chunks(payload, 100):
+            db.insert('claims', batch, on_conflict=CLAIM_CONFLICT, merge_duplicates=True)
+
+    new_texts = {claim['claim'] for claim in claims}
+    removed = [row['id'] for row in existing if row['claim'] not in new_texts]
+    for batch in chunks(removed, 100):
+        db.delete('claims', {'id': f'in.({",".join(batch)})'})
+
+    kept = sum(
+        1 for row in existing if row['claim'] in new_texts and row['verification'] == 'verified'
+    )
+    return kept, len(removed)

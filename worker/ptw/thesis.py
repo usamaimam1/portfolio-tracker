@@ -267,6 +267,19 @@ def handle_thesis(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, 
         row['id'] for row in facts if row['line_item'] in cited_items
     ]
 
+    previous = db.select(
+        'company_theses',
+        'markdown, status',
+        user_id=f'eq.{owner}',
+        company_symbol=f'eq.{symbol}',
+        as_of=f'eq.{as_of}',
+    )
+    was_verified = bool(previous) and previous[0].get('status') == 'verified'
+    if was_verified and previous[0].get('markdown') != markdown:
+        # Keep the new note but hand it back for review: a verified thesis must
+        # not change underneath the reader.
+        status = 'needs_review'
+
     db.delete(
         'company_theses',
         {'user_id': f'eq.{owner}', 'company_symbol': f'eq.{symbol}', 'as_of': f'eq.{as_of}'},
@@ -286,6 +299,7 @@ def handle_thesis(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, 
                 'unknown_numbers': unknown,
                 'allowed_count': len(allowed_numbers(thesis_input)),
                 'cost_usd': result.cost_usd,
+                'replaced_verified': was_verified and previous[0].get('markdown') != markdown,
             },
             'status': status,
             'updated_at': utc_now(),
