@@ -24,6 +24,8 @@ from .documents import (
     handle_parse,
 )
 from .memos import handle_extract_claims, handle_fetch_transcript, handle_ingest_youtube
+from .thesis import handle_thesis
+from .valuation import handle_value
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +35,19 @@ EXTRACT_KIND = 'extract_facts'
 YOUTUBE_KIND = 'ingest_youtube'
 TRANSCRIPT_KIND = 'fetch_transcript'
 CLAIMS_KIND = 'extract_claims'
+VALUE_KIND = 'value_company'
+THESIS_KIND = 'write_thesis'
 
-KINDS = (DOWNLOAD_KIND, PARSE_KIND, EXTRACT_KIND, YOUTUBE_KIND, TRANSCRIPT_KIND, CLAIMS_KIND)
+KINDS = (
+    DOWNLOAD_KIND,
+    PARSE_KIND,
+    EXTRACT_KIND,
+    YOUTUBE_KIND,
+    TRANSCRIPT_KIND,
+    CLAIMS_KIND,
+    VALUE_KIND,
+    THESIS_KIND,
+)
 
 # Network-bound stages run a few at a time; CPU-bound and paid stages run one
 # at a time so a bad batch cannot burn the LLM budget.
@@ -75,6 +88,10 @@ class Worker:
             return lambda: handle_extract(self.db, self.settings, job)
         if kind == CLAIMS_KIND:
             return lambda: handle_extract_claims(self.db, self.settings, job)
+        if kind == VALUE_KIND:
+            return lambda: handle_value(self.db, self.settings, job)
+        if kind == THESIS_KIND:
+            return lambda: handle_thesis(self.db, self.settings, job)
         raise PermanentError(f'unsupported kind {kind}')
 
     def _execute(self, job: dict[str, Any]) -> None:

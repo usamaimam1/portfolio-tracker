@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, memos, psx, youtube
+from . import documents, memos, psx, thesis, valuation, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -177,6 +177,32 @@ def cmd_transcript(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_value(args: argparse.Namespace, db: Db) -> int:
+    job = {
+        'id': 'adhoc',
+        'kind': 'value_company',
+        'payload': {
+            'symbol': args.symbol,
+            'requestedBy': args.user_id,
+            'requiredReturn': args.required_return,
+            'dividendGrowth': args.dividend_growth,
+            'targetPb': args.target_pb,
+        },
+    }
+    print(valuation.handle_value(db, args.settings, job))
+    return 0
+
+
+def cmd_thesis(args: argparse.Namespace, db: Db) -> int:
+    job = {
+        'id': 'adhoc',
+        'kind': 'write_thesis',
+        'payload': {'symbol': args.symbol, 'requestedBy': args.user_id, 'asOf': args.as_of},
+    }
+    print(thesis.handle_thesis(db, args.settings, job))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -230,6 +256,20 @@ def build_parser() -> argparse.ArgumentParser:
     transcript.add_argument('--video-id', default=None)
     transcript.add_argument('--user-id', default=None)
     transcript.set_defaults(func=cmd_transcript)
+
+    value = sub.add_parser('value', help='compute fair-value scenarios for a company')
+    value.add_argument('symbol')
+    value.add_argument('--user-id', default=None)
+    value.add_argument('--required-return', type=float, default=None)
+    value.add_argument('--dividend-growth', type=float, default=None)
+    value.add_argument('--target-pb', type=float, default=None)
+    value.set_defaults(func=cmd_value)
+
+    thesis = sub.add_parser('thesis', help='write the research note for a company')
+    thesis.add_argument('symbol')
+    thesis.add_argument('--user-id', default=None)
+    thesis.add_argument('--as-of', default=None)
+    thesis.set_defaults(func=cmd_thesis)
 
     claims = sub.add_parser('claims', help='extract claims from one transcript document')
     claims.add_argument('document_id')
