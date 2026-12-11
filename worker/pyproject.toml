@@ -1,0 +1,13 @@
+[tool.ruff]
+# The worker targets the oldest Python that still installs pdfplumber.
+target-version = "py39"
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+# datetime.UTC is 3.11+; timezone.utc keeps the worker runnable on 3.9/3.10.
+ignore = ["UP017"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
