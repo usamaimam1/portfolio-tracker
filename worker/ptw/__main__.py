@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, psx
+from . import documents, memos, psx, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -126,6 +126,57 @@ def cmd_extract(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_youtube(args: argparse.Namespace, db: Db) -> int:
+    if args.list:
+        session = requests.Session()
+        handle = args.handle or args.settings.youtube_handle
+        channel_id = args.channel_id or youtube.resolve_channel_id(session, handle)
+        videos = youtube.list_channel_videos(
+            session, channel_id, api_key=args.settings.youtube_api_key, limit=args.limit
+        )
+        print(f'channel {channel_id}: {len(videos)} video(s)')
+        for video in videos:
+            print(f'  {video.video_id}  {video.published_at or "?"}  {video.title[:70]}')
+        return 0
+
+    job = {
+        'id': 'adhoc',
+        'kind': 'ingest_youtube',
+        'payload': {
+            'handle': args.handle,
+            'channelId': args.channel_id,
+            'limit': args.limit,
+            'requestedBy': args.user_id,
+        },
+    }
+    print(memos.handle_ingest_youtube(db, args.settings, job))
+    return 0
+
+
+def cmd_claims(args: argparse.Namespace, db: Db) -> int:
+    job = {
+        'id': 'adhoc',
+        'kind': 'extract_claims',
+        'payload': {'documentId': args.document_id, 'requestedBy': args.user_id},
+    }
+    print(memos.handle_extract_claims(db, args.settings, job))
+    return 0
+
+
+def cmd_transcript(args: argparse.Namespace, db: Db) -> int:
+    job = {
+        'id': 'adhoc',
+        'kind': 'fetch_transcript',
+        'payload': {
+            'documentId': args.document_id,
+            'videoId': args.video_id,
+            'requestedBy': args.user_id,
+        },
+    }
+    print(memos.handle_fetch_transcript(db, args.settings, job))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -165,6 +216,25 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument('document_id')
     extract.add_argument('--user-id', help='owner for the extracted facts')
     extract.set_defaults(func=cmd_extract)
+
+    channel = sub.add_parser('youtube', help='list or ingest a YouTube channel')
+    channel.add_argument('--handle', default=None)
+    channel.add_argument('--channel-id', default=None)
+    channel.add_argument('--limit', type=int, default=15)
+    channel.add_argument('--list', action='store_true', help='print videos without ingesting')
+    channel.add_argument('--user-id', help='owner for the queued jobs')
+    channel.set_defaults(func=cmd_youtube)
+
+    transcript = sub.add_parser('transcript', help='fetch one video transcript by document id')
+    transcript.add_argument('document_id')
+    transcript.add_argument('--video-id', default=None)
+    transcript.add_argument('--user-id', default=None)
+    transcript.set_defaults(func=cmd_transcript)
+
+    claims = sub.add_parser('claims', help='extract claims from one transcript document')
+    claims.add_argument('document_id')
+    claims.add_argument('--user-id', default=None)
+    claims.set_defaults(func=cmd_claims)
 
     return parser
 

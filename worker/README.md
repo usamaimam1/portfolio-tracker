@@ -1,7 +1,8 @@
 # Research worker
 
-Downloads PSX filings, extracts page text, and turns the statements into facts
-that have been checked against accounting identities.
+Downloads PSX filings, extracts page text, turns the statements into facts that
+have been checked against accounting identities, and turns stock-market videos
+into claims with quotes you can jump to.
 
 It exists because a Netlify function cannot do this job: PSX serves documents at
 roughly **10-20 KB/s per connection** and a quarterly statement is 2-9 MB, so a
@@ -55,6 +56,10 @@ objects, and page text on behalf of every user.
 | `python -m ptw recover --minutes 20` | Requeue jobs a dead worker left `running` |
 | `python -m ptw parse <document-id>` | Parse one document without the queue |
 | `python -m ptw extract <document-id> [--user-id …]` | Extract facts and run checks without the queue |
+| `python -m ptw youtube --list` | Print the channel's recent videos |
+| `python -m ptw youtube --limit 4` | Register videos and queue transcript fetching |
+| `python -m ptw transcript <document-id>` | Fetch one transcript without the queue |
+| `python -m ptw claims <document-id>` | Extract claims from one transcript |
 
 Typical first run:
 
@@ -71,6 +76,9 @@ python -m ptw run --concurrency 4
 | `download_document` | `{ documentId, symbol }` | fetch from PSX, upload to `filings`, mark `fetched`, queue `parse_document` |
 | `parse_document` | `{ documentId, storagePath }` | pdfplumber per page, write `document_pages`, mark `parsed` or `needs_review`, queue extraction |
 | `extract_facts` | `{ documentId, requestedBy }` | read statement rows, write `facts` and `document_checks`, mark `extracted` |
+| `ingest_youtube` | `{ handle?, channelId?, limit? }` | list the channel, register each video as a transcript document, queue fetching |
+| `fetch_transcript` | `{ documentId, videoId }` | pull captions, write timestamped pages, queue claim extraction |
+| `extract_claims` | `{ documentId, requestedBy }` | DeepSeek over each page, verify quotes, write `claims` |
 
 Jobs are claimed with `claim_jobs(p_limit, p_worker, p_kinds)` — migration 020
 adds the kind filter so a worker never takes a stage it cannot run. Retries use
@@ -116,6 +124,32 @@ Known limits, by design:
   `CONDENSED INTERIM` headings and `(Rupees '000)` unit line.
 - A layout with no recognisable statement headings yields no facts, and the
   document is marked `needs_review` with the reason.
+
+## YouTube memos and claims
+
+A video becomes a `documents` row (`source_system='youtube'`, `doc_kind='transcript'`),
+its captions become `document_pages` (one page per ~3,500 characters, every line
+prefixed with `[mm:ss]`), and the model turns the text into `claims`.
+
+**Why the Android client.** The watch page hands the browser caption URLs that
+now return empty bodies. The Android InnerTube player still returns tracks whose
+`baseUrl` serves `timedtext` XML, so that is what this worker asks. The channel
+speaks Urdu, so the available track is usually the auto-generated Hindi one; the
+prompt asks for English claims with quotes left verbatim in the original script.
+
+**Quotes are verified, not trusted.** After the model answers, each `quote` is
+located in the transcript text. A quote that cannot be found means the model
+paraphrased, so the claim drops to 0.3 confidence and `needs_review` — the same
+queue the review screen reads. The match also yields `start_seconds`, so a
+reviewer can jump to the moment in the video.
+
+**Symbols are constrained twice.** Only the tickers that literally appear in that
+page of the transcript are offered to the model (all ~580 PSX symbols would cost
+tokens and invite guesses), and an answer that is not in that list is stored as
+`null` rather than a made-up company.
+
+Cost, measured on five videos: ~$0.013 per video, 25 calls, $0.053 total. Usage
+lands in `llm_usage` so the monthly budget is visible.
 
 ## Behaviour that matters
 
