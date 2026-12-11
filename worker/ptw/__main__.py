@@ -116,6 +116,16 @@ def cmd_parse(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_extract(args: argparse.Namespace, db: Db) -> int:
+    job = {
+        'id': 'adhoc',
+        'kind': 'extract_facts',
+        'payload': {'documentId': args.document_id, 'requestedBy': args.user_id},
+    }
+    print(documents.handle_extract(db, args.settings, job))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -150,6 +160,11 @@ def build_parser() -> argparse.ArgumentParser:
     parse = sub.add_parser('parse', help='parse one document id')
     parse.add_argument('document_id')
     parse.set_defaults(func=cmd_parse)
+
+    extract = sub.add_parser('extract', help='extract facts and run checks for one document')
+    extract.add_argument('document_id')
+    extract.add_argument('--user-id', help='owner for the extracted facts')
+    extract.set_defaults(func=cmd_extract)
 
     return parser
 

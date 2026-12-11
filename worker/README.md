@@ -1,7 +1,7 @@
 # Research worker
 
-Downloads PSX filings and extracts page text so the extractor can turn statements
-into facts.
+Downloads PSX filings, extracts page text, and turns the statements into facts
+that have been checked against accounting identities.
 
 It exists because a Netlify function cannot do this job: PSX serves documents at
 roughly **10-20 KB/s per connection** and a quarterly statement is 2-9 MB, so a
@@ -19,6 +19,11 @@ ptw run                    claim_jobs ──▶ download_document
                                         ──▶ parse_document
                                             pdfplumber ──▶ document_pages
                                             documents.parse_state = parsed
+                                            ──▶ jobs: extract_facts
+                                        ──▶ extract_facts
+                                            statement rows ──▶ facts
+                                            identities ──▶ document_checks
+                                            documents.parse_state = extracted
 ```
 
 ## Setup
@@ -49,6 +54,7 @@ objects, and page text on behalf of every user.
 | `python -m ptw status` | Jobs by status, documents by parse state |
 | `python -m ptw recover --minutes 20` | Requeue jobs a dead worker left `running` |
 | `python -m ptw parse <document-id>` | Parse one document without the queue |
+| `python -m ptw extract <document-id> [--user-id …]` | Extract facts and run checks without the queue |
 
 Typical first run:
 
@@ -63,13 +69,53 @@ python -m ptw run --concurrency 4
 | Kind | Payload | Handler |
 |---|---|---|
 | `download_document` | `{ documentId, symbol }` | fetch from PSX, upload to `filings`, mark `fetched`, queue `parse_document` |
-| `parse_document` | `{ documentId, storagePath }` | pdfplumber per page, write `document_pages`, mark `parsed` or `needs_review` |
+| `parse_document` | `{ documentId, storagePath }` | pdfplumber per page, write `document_pages`, mark `parsed` or `needs_review`, queue extraction |
+| `extract_facts` | `{ documentId, requestedBy }` | read statement rows, write `facts` and `document_checks`, mark `extracted` |
 
 Jobs are claimed with `claim_jobs(p_limit, p_worker, p_kinds)` — migration 020
 adds the kind filter so a worker never takes a stage it cannot run. Retries use
 exponential backoff (60 s, 120 s, 240 s … capped at 15 min) and stop at
 `max_attempts`. A permanent failure (corrupt PDF, missing row) is marked `error`
 immediately rather than retried.
+
+## Extraction
+
+`extract_facts` is deterministic — no model touches a number. It finds the pages
+carrying a statement heading (`Statement of …`, `Condensed Interim Statement of
+…`), reads the right-hand numeric columns of each line, maps the label onto a
+canonical line item, and records the page it came from. Every fact keeps
+`page_no`, `label_raw`, `unit`, and `extractor_version` so a reviewer can check it
+against the PDF.
+
+Two facts per line are read: the current period and the comparative. Figures in
+parentheses are negative, a dash is nil, and the small integer before the numbers
+is the note reference, not a third column.
+
+Then the arithmetic is checked (`document_checks`):
+
+| check | identity |
+|---|---|
+| `gross_profit_identity` | revenue − cost of sales = gross profit |
+| `operating_profit_identity` | gross profit − costs + other income = profit before tax and final tax |
+| `final_tax_identity` | profit before tax and final tax − final taxes = profit before tax |
+| `net_profit_identity` | profit before tax − taxation = profit for the year |
+| `balance_sheet_identity` | total assets = total equity and liabilities |
+| `equity_composition` | share capital + reserves = total equity and liabilities − total liabilities |
+
+A fact used by a passing check gets confidence 0.9; a fact in a failing check
+drops to 0.2 and is marked `needs_review`, which is what the review screen will
+sort on. A check whose line items are missing is recorded as `skipped` rather
+than passing silently.
+
+Known limits, by design:
+
+- Only two numeric columns are read. A six- or nine-month report prints the
+  quarter and the cumulative period side by side, so the extractor refuses those
+  documents (`needs_review`) instead of storing the wrong column.
+- Quarterly reports are read from the same rules as annuals, including FFC's
+  `CONDENSED INTERIM` headings and `(Rupees '000)` unit line.
+- A layout with no recognisable statement headings yields no facts, and the
+  document is marked `needs_review` with the reason.
 
 ## Behaviour that matters
 
@@ -100,6 +146,8 @@ cd worker
 pytest -q
 ```
 
-The tests cover the parsing rules that were learned the hard way (filing ids in
-two link shapes, quarter classification, truncation detection, retry backoff,
-job de-duplication) without touching the network.
+The tests cover the rules that were learned the hard way: filing ids in two link
+shapes, quarter classification, truncation detection, retry backoff, job
+de-duplication, and the extraction/checking rules against the real page text of
+the FFC annual and Q1 2026 statements (`tests/statement_fixtures.py`). No test
+touches the network.

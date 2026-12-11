@@ -14,10 +14,12 @@ import requests
 from . import psx
 from .config import Settings
 from .db import Db, DbError, chunks, in_filter
+from .extract import apply_confidence, extract_statement_facts, run_checks
 
 log = logging.getLogger(__name__)
 
 RETRYABLE_STATES = ('registered', 'failed')
+PARSED_STATES = ('parsed', 'extracted', 'needs_review')
 TEXT_PAGE_MIN_CHARS = 40
 
 
@@ -294,6 +296,17 @@ def handle_parse(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         },
     )
 
+    extract_job = enqueue_job(
+        db,
+        'extract_facts',
+        {
+            'documentId': document_id,
+            'symbol': doc.get('symbol'),
+            'requestedBy': payload.get('requestedBy'),
+        },
+        user_id=payload.get('requestedBy'),
+    )
+
     log.info(
         'parsed %s: %d of %d pages, %d with text',
         storage_path,
@@ -307,4 +320,125 @@ def handle_parse(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         'totalPages': total_pages,
         'textPages': text_pages,
         'state': state,
+        'extractJobId': extract_job,
+    }
+
+
+# ------------------------------------------------------------------ extract
+def resolve_owner(db: Db, settings: Settings, payload: dict[str, Any]) -> str:
+    """Facts are user-scoped; work out whose they are.
+
+    A job triggered from the app carries the requesting user. A scheduled or
+    backfilled job carries nobody, so fall back to the configured owner and
+    finally to the single account this deployment runs.
+    """
+    candidate = payload.get('requestedBy') or settings.facts_owner_user_id
+    if candidate:
+        return str(candidate)
+
+    result = db.rpc('single_owner_user_id', {})
+    if isinstance(result, str) and result:
+        return result
+    if isinstance(result, list) and result and isinstance(result[0], str):
+        return result[0]
+
+    raise PermanentError(
+        'cannot tell which user owns these facts — set FACTS_OWNER_USER_ID'
+    )
+
+
+def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, Any]:
+    payload = job.get('payload') or {}
+    document_id = payload.get('documentId')
+    if not document_id:
+        raise PermanentError('extract_facts job has no documentId')
+
+    rows = db.select('documents', '*', id=f'eq.{document_id}')
+    if not rows:
+        raise PermanentError(f'document {document_id} not found')
+    doc = rows[0]
+
+    if doc['parse_state'] not in PARSED_STATES:
+        raise PermanentError(f"document {document_id} is {doc['parse_state']}, parse it first")
+
+    pages = db.select(
+        'document_pages',
+        'page_no, text',
+        document_id=f'eq.{document_id}',
+        order='page_no.asc',
+    )
+    if not pages:
+        raise PermanentError(f'document {document_id} has no page text')
+
+    owner = resolve_owner(db, settings, payload)
+    result = extract_statement_facts(
+        pages, symbol=doc.get('symbol') or 'UNKNOWN', document_id=document_id
+    )
+
+    if not result.facts:
+        db.update(
+            'documents',
+            {'id': f'eq.{document_id}'},
+            {
+                'parse_state': 'needs_review',
+                'parse_error': 'no statement rows recognised',
+                'updated_at': utc_now(),
+            },
+        )
+        raise PermanentError('no statement rows recognised')
+
+    if not result.period_end:
+        raise PermanentError('statement period not found — facts need a period_end')
+
+    values = {fact['line_item']: float(fact['value']) for fact in result.facts}
+    checks = run_checks(values)
+    apply_confidence(result.facts, checks)
+
+    for fact in result.facts:
+        fact['user_id'] = owner
+
+    db.delete('facts', {'source_document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
+    for batch in chunks(result.facts, 100):
+        db.insert('facts', batch)
+
+    db.delete('document_checks', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
+    if checks:
+        db.insert(
+            'document_checks',
+            [
+                {
+                    'document_id': document_id,
+                    'user_id': owner,
+                    'check_name': check['check_name'],
+                    'status': check['status'],
+                    'expected': check['expected'],
+                    'actual': check['actual'],
+                    'difference': check['difference'],
+                    'detail': check['detail'],
+                }
+                for check in checks
+            ],
+        )
+
+    failed = [check['check_name'] for check in checks if check['status'] == 'fail']
+    note = f"failed checks: {', '.join(failed)}" if failed else None
+    db.update(
+        'documents',
+        {'id': f'eq.{document_id}'},
+        {'parse_state': 'extracted', 'parse_error': note, 'updated_at': utc_now()},
+    )
+
+    log.info(
+        'extracted %s: %d facts, %d checks (%d failed)',
+        doc.get('symbol'),
+        len(result.facts),
+        len(checks),
+        len(failed),
+    )
+    return {
+        'documentId': document_id,
+        'facts': len(result.facts),
+        'unit': result.unit,
+        'periodEnd': result.period_end.isoformat(),
+        'checks': {check['check_name']: check['status'] for check in checks},
     }
