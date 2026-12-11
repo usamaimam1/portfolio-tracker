@@ -1,0 +1,539 @@
+"""Deterministic statement extraction and accounting-identity checks.
+
+No model is involved: every number is a regex match over the page text that
+pdfplumber produced, every check is arithmetic a reader can repeat by hand. The
+LLM layer (later) only ever describes facts that were already validated here.
+
+The rules below were written against the real FFC 2025 annual report — see
+`tests/statement_fixtures.py`, which holds the exact page text.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+EXTRACTOR_VERSION = 'extract-v1'
+
+# --------------------------------------------------------------- statements
+# Quarterly accounts prefix the heading with "Condensed Interim"; annuals do not.
+_PREFIX = r'^(?:condensed\s+)?(?:interim\s+)?'
+STATEMENT_HEADINGS = (
+    ('BS', re.compile(_PREFIX + r'statement of financial position', re.I)),
+    ('IS', re.compile(_PREFIX + r'statement of profit or loss', re.I)),
+    ('CF', re.compile(_PREFIX + r'statement of cash flows', re.I)),
+)
+
+UNIT_PATTERNS = (
+    ('PKR_000', re.compile(r"(?:rs\.?|rupees)\s*[‘’'`]?\s*000", re.I)),
+    ('PKR_M', re.compile(r'\b(?:rs\.?|rupees)\s*(?:m|mn|million)\b', re.I)),
+)
+
+PERIOD_ENDED = re.compile(
+    r'(?:year|period)\s+ended\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I
+)
+PERIOD_AS_AT = re.compile(r'\bas at\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I)
+
+# ------------------------------------------------------------------- tokens
+NIL_TOKENS = {'-', '–', '—', '−'}
+VALUE_PAREN = re.compile(r'^-?\([\d,]+(?:\.\d+)?\)$')
+VALUE_GROUPED = re.compile(r'^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$')
+VALUE_DECIMAL = re.compile(r'^-?\d+\.\d+$')
+# Statements of financial position / profit or loss carry two numeric columns
+# (current year, prior year). Capping here stops a note reference like "26.6"
+# being read as a third value.
+MAX_COLUMNS = 2
+NOTE_REF = re.compile(r'^\d{1,2}(?:\.\d{1,2}){0,3}$')
+NUMBER_ROW = re.compile(r'\d')
+
+# ------------------------------------------------------------ line item map
+# (key, pattern). First match wins, so the more specific patterns come first.
+IS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (key, re.compile(pattern, re.I))
+    for key, pattern in (
+        ('revenue', r'^turnover\s*[-–—]\s*net\b'),
+        ('revenue', r'^net (sales|turnover|revenue)\b'),
+        ('revenue', r'^revenue( from (contracts|contracts with customers))?\b'),
+        ('cost_of_sales', r'^cost of (sales|goods sold|revenue)\b'),
+        ('gross_profit', r'^gross profit\b'),
+        ('distribution_cost', r'^distribution (cost|costs|expenses?)\b'),
+        ('finance_cost', r'^finance (cost|costs)\b'),
+        ('other_income', r'^other income\b'),
+        ('other_expenses', r'^other expenses?\b'),
+        ('other_losses', r'^other losses?\b'),
+        (
+            'profit_before_tax_and_final_tax',
+            r'^profit before (income tax and final tax|taxation and final tax)\b',
+        ),
+        ('final_taxes', r'^final tax(es)?\b'),
+        ('profit_before_tax', r'^profit before (income tax|taxation)\b'),
+        ('taxation', r'^provision for (income )?tax(ation)?\b'),
+        ('taxation', r'^income tax expense\b'),
+        ('profit_after_tax', r'^profit for the (year|period)\b'),
+        ('profit_after_tax', r'^profit after (income )?tax(ation)?\b'),
+        ('eps', r'^earnings per share\b'),
+    )
+)
+
+BS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (key, re.compile(pattern, re.I))
+    for key, pattern in (
+        ('total_equity_and_liabilities', r'^total equity and liabilities\b'),
+        ('total_assets', r'^total assets\b'),
+        ('total_liabilities', r'^total liabilities\b'),
+        ('share_capital', r'^share capital\b'),
+        ('capital_reserves', r'^capital reserves?\b'),
+        ('general_reserves', r'^general reserves?\b'),
+        ('unappropriated_profit', r'^unappropriated profit\b'),
+        ('surplus_on_remeasurement', r'^surplus on (re)?measurement\b'),
+        ('current_portion_of_long_term_borrowings', r'^current portion of long term borrowings\b'),
+        ('long_term_borrowings', r'^long term borrowings\b'),
+        ('deferred_liabilities', r'^deferred liabilities\b'),
+        ('deferred_taxation', r'^deferred tax(ation)?\b'),
+        ('compensated_leave_absences', r'^compensated (leave )?absences?\b'),
+        ('trade_and_other_payables', r'^trade and other payables\b'),
+        ('markup_accrued', r'^mark-?up and (profit|interest) accrued\b'),
+        ('short_term_borrowings', r'^short term borrowings\b'),
+        ('unclaimed_dividend', r'^unclaimed dividend\b'),
+        ('provision_for_taxation_liability', r'^(provision for (income )?taxation|taxation)\b'),
+        ('property_plant_equipment', r'^property, plant and equipment\b'),
+        ('intangible_assets', r'^intangible assets?\b'),
+        ('long_term_investments', r'^long term investments?\b'),
+        ('long_term_loans', r'^long term loans and advances\b'),
+        ('long_term_deposits', r'^long term deposits\b'),
+        ('stores_spares', r'^stores,? spares\b'),
+        ('stock_in_trade', r'^stock[ -]?in[ -]?trade\b'),
+        ('trade_debts', r'^trade debts\b'),
+        ('loans_and_advances', r'^loans and advances\b'),
+        ('deposits_and_prepayments', r'^deposits and prepayments\b'),
+        ('other_receivables', r'^other receivables\b'),
+        ('short_term_investments', r'^short term investments?\b'),
+        ('cash_and_bank', r'^cash and (bank balances|equivalents)\b'),
+    )
+)
+
+CF_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (key, re.compile(pattern, re.I))
+    for key, pattern in (
+        ('cash_from_operations', r'^cash generated from operations\b'),
+        (
+            'net_cash_operations',
+            r'^net cash (generated from|provided by|used in) operating activities\b',
+        ),
+        ('net_cash_investing', r'^net cash .*investing activities\b'),
+        ('net_cash_financing', r'^net cash .*financing activities\b'),
+        ('capital_expenditure', r'^(fixed )?capital expenditure\b'),
+        ('dividends_paid', r'^dividend(s)? paid\b'),
+        ('cash_at_beginning', r'^cash and cash equivalents at (the )?beginning\b'),
+        ('cash_at_end', r'^cash and cash equivalents at (the )?(end|period end)\b'),
+    )
+)
+
+STATEMENT_RULES = {'IS': IS_RULES, 'BS': BS_RULES, 'CF': CF_RULES}
+
+
+# ------------------------------------------------------------------ parsing
+def classify_page(text: str) -> str | None:
+    head = [line.strip() for line in (text or '').splitlines()[:3] if line.strip()]
+    for statement, pattern in STATEMENT_HEADINGS:
+        if any(pattern.match(line) for line in head):
+            return statement
+    return None
+
+
+def _has_numbers(text: str) -> bool:
+    return any(_is_value(token) for line in text.splitlines() for token in line.split()[-3:])
+
+
+def _is_value(token: str) -> bool:
+    if token in NIL_TOKENS:
+        return True
+    return bool(
+        VALUE_PAREN.match(token) or VALUE_GROUPED.match(token) or VALUE_DECIMAL.match(token)
+    )
+
+
+def _to_number(token: str) -> float | None:
+    if token in NIL_TOKENS:
+        return 0.0
+    negative = token.startswith('-') or (token.startswith('(') and token.endswith(')'))
+    core = token.strip('()').lstrip('-').replace(',', '')
+    try:
+        number = float(core)
+    except ValueError:
+        return None
+    return -number if negative else number
+
+
+def parse_row(line: str) -> tuple[str, list[float]] | None:
+    """Split a statement line into its label and the numbers at the right.
+
+    Trailing numeric tokens are values; the small integer before them is the
+    note reference, not a number. Returns None when the line carries no value.
+    """
+    tokens = line.split()
+    values: list[float] = []
+    while tokens and len(values) < MAX_COLUMNS and _is_value(tokens[-1]):
+        number = _to_number(tokens.pop())
+        if number is None:
+            break
+        values.insert(0, number)
+
+    if not values:
+        return None
+
+    if tokens and NOTE_REF.match(tokens[-1]):
+        tokens.pop()
+
+    return ' '.join(tokens).strip(), values
+
+
+def statement_segments(pages: Iterable[dict[str, Any]]) -> dict[int, str]:
+    """Map page numbers to the statement they belong to.
+
+    A page continues the previous statement when it has no heading of its own
+    but does carry statement rows, which is how the balance sheet's assets half
+    (page 309) stays attached to its equity half (page 308).
+    """
+    mapping: dict[int, str] = {}
+    previous: str | None = None
+    for page in pages:
+        text = page.get('text') or ''
+        statement = classify_page(text)
+        if statement:
+            mapping[int(page['page_no'])] = statement
+            previous = statement
+        elif previous and _has_numbers(text):
+            mapping[int(page['page_no'])] = previous
+        else:
+            previous = None
+    return mapping
+
+
+def detect_unit(pages: Iterable[dict[str, Any]], segments: dict[int, str]) -> str:
+    for page in pages:
+        if int(page['page_no']) not in segments:
+            continue
+        text = page.get('text') or ''
+        for unit, pattern in UNIT_PATTERNS:
+            if pattern.search(text):
+                return unit
+    return 'PKR'
+
+
+def quarter_of(period_end: date | None) -> int | None:
+    if not period_end:
+        return None
+    return {3: 1, 6: 2, 9: 3, 12: 4}.get(period_end.month)
+
+
+def classify_period_kind(
+    text: str, period_end: date | None
+) -> tuple[str, int | None, str | None]:
+    """Return (period_kind, quarter, unsupported_reason).
+
+    A six- or nine-month report prints the quarter and the cumulative period
+    side by side, which this reader cannot yet tell apart, so it refuses rather
+    than storing the wrong column.
+    """
+    lower = (text or '').lower()
+    if re.search(r'(six|nine)[- ]month period|half[- ]year|year to date', lower):
+        return 'Q', None, 'multi-period report (quarter plus cumulative) is not supported yet'
+    if re.search(r'(three|3)[- ]month period|for the quarter', lower):
+        return 'Q', quarter_of(period_end), None
+    return 'A', None, None
+
+
+def parse_period(text: str) -> date | None:
+    for pattern in (PERIOD_ENDED, PERIOD_AS_AT):
+        match = pattern.search(text or '')
+        if not match:
+            continue
+        month, day, year = match.groups()
+        try:
+            return datetime.strptime(f'{month} {day} {year}', '%B %d %Y').date()
+        except ValueError:
+            continue
+    return None
+
+
+def match_line_item(label: str, statement: str) -> str | None:
+    text = re.sub(r'\s+', ' ', label or '').strip().lstrip('-–— ').strip()
+    if not text:
+        return None
+    for key, pattern in STATEMENT_RULES[statement]:
+        if pattern.match(text):
+            return key
+    return None
+
+
+def iter_statement_rows(text: str) -> Iterable[tuple[str, list[float]]]:
+    """Yield (label, values) rows, joining labels that wrapped onto a new line."""
+    pending = ''
+    for raw in (text or '').splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+
+        parsed = parse_row(line)
+        if parsed is None:
+            stripped = line.lstrip('-–— ').strip()
+            if stripped and len(stripped) < 80 and not NUMBER_ROW.search(stripped[-4:]):
+                pending = f'{pending} {stripped}'.strip()
+            continue
+
+        label, values = parsed
+        if pending and label[:1].islower():
+            label = f'{pending} {label}'.strip()
+        pending = ''
+        yield label, values
+
+
+@dataclass
+class ExtractResult:
+    facts: list[dict[str, Any]]
+    unit: str
+    period_end: date | None
+    warnings: list[str]
+
+
+def extract_statement_facts(
+    pages: Iterable[dict[str, Any]], *, symbol: str, document_id: str
+) -> ExtractResult:
+    pages = list(pages)
+    segments = statement_segments(pages)
+    unit = detect_unit(pages, segments)
+
+    # Annual statements say "for the year ended"; quarterly ones say "for the
+    # three month period ended", which only the profit or loss page states, so
+    # read the headers of every statement page together.
+    heading_text = '\n'.join(
+        '\n'.join((page.get('text') or '').splitlines()[:2])
+        for page in pages
+        if int(page['page_no']) in segments
+    )
+    period_end: date | None = None
+    for page in pages:
+        if int(page['page_no']) in segments:
+            period_end = parse_period(page.get('text') or '')
+            if period_end:
+                break
+
+    warnings: list[str] = []
+    if not segments:
+        warnings.append('no statement pages found')
+    if not period_end:
+        warnings.append('statement period not found in the page text')
+
+    period_kind, quarter, unsupported = classify_period_kind(heading_text, period_end)
+    if unsupported:
+        warnings.append(unsupported)
+        return ExtractResult(facts=[], unit=unit, period_end=period_end, warnings=warnings)
+
+    facts: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for page in pages:
+        page_no = int(page['page_no'])
+        statement = segments.get(page_no)
+        if not statement:
+            continue
+
+        for label, values in iter_statement_rows(page.get('text') or ''):
+            key = match_line_item(label, statement)
+            if not key:
+                continue
+            if (statement, key) in seen:
+                continue
+            seen.add((statement, key))
+
+            # Earnings per share is rupees per share, not thousands of rupees.
+            fact_unit = 'PKR' if key == 'eps' else unit
+
+            facts.append(
+                {
+                    'company_symbol': symbol,
+                    'period_end': period_end.isoformat() if period_end else None,
+                    'period_kind': period_kind,
+                    'fiscal_year': period_end.year if period_end else None,
+                    'quarter': quarter,
+                    'statement': statement,
+                    'line_item': key,
+                    'value': float(values[0]),
+                    'unit': fact_unit,
+                    'source_document_id': document_id,
+                    'page_no': page_no,
+                    'label_raw': label[:300],
+                    'confidence': 0.5,
+                    'verification': 'auto',
+                    'extractor_version': EXTRACTOR_VERSION,
+                }
+            )
+
+    return ExtractResult(facts=facts, unit=unit, period_end=period_end, warnings=warnings)
+
+
+# ---------------------------------------------------------------- validation
+TOLERANCE_RATIO = 1e-6
+
+# (name, [(line_item, required)], target, description)
+SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
+    (
+        'gross_profit_identity',
+        [('revenue', True), ('cost_of_sales', True)],
+        'gross_profit',
+        'revenue less cost of sales = gross profit',
+    ),
+    (
+        'operating_profit_identity',
+        [
+            ('gross_profit', True),
+            ('distribution_cost', False),
+            ('finance_cost', False),
+            ('other_income', False),
+            ('other_expenses', False),
+            ('other_losses', False),
+        ],
+        'profit_before_tax_and_final_tax',
+        'gross profit less operating costs plus other income = profit before tax and final tax',
+    ),
+    (
+        'final_tax_identity',
+        [('profit_before_tax_and_final_tax', True), ('final_taxes', True)],
+        'profit_before_tax',
+        'profit before tax and final tax less final taxes = profit before tax',
+    ),
+    (
+        'net_profit_identity',
+        [('profit_before_tax', True), ('taxation', True)],
+        'profit_after_tax',
+        'profit before tax less taxation = profit for the year',
+    ),
+    (
+        'balance_sheet_identity',
+        [('total_assets', True)],
+        'total_equity_and_liabilities',
+        'total assets = total equity and liabilities',
+    ),
+)
+
+EQUITY_COMPONENTS: list[tuple[str, bool]] = [
+    ('share_capital', True),
+    ('capital_reserves', False),
+    ('general_reserves', False),
+    ('unappropriated_profit', False),
+    ('surplus_on_remeasurement', False),
+]
+
+
+def _compare(
+    name: str, expected: float, actual: float, uses: list[str], detail: str
+) -> dict[str, Any]:
+    difference = actual - expected
+    tolerance = max(1.0, abs(actual) * TOLERANCE_RATIO)
+    status = 'pass' if abs(difference) <= tolerance else 'fail'
+    return {
+        'check_name': name,
+        'status': status,
+        'expected': expected,
+        'actual': actual,
+        'difference': difference,
+        'detail': detail,
+        'uses': uses,
+    }
+
+
+def _skipped(name: str, missing: list[str], detail: str) -> dict[str, Any]:
+    return {
+        'check_name': name,
+        'status': 'skipped',
+        'expected': None,
+        'actual': None,
+        'difference': None,
+        'detail': f'{detail} (missing: {", ".join(missing)})',
+        'uses': [],
+    }
+
+
+def _sum_of(
+    values: dict[str, float], items: list[tuple[str, bool]]
+) -> tuple[float | None, list[str]]:
+    """Add the items, treating optional ones as zero. Returns (total, missing)."""
+    total = 0.0
+    missing: list[str] = []
+    for item, required in items:
+        if item in values:
+            total += values[item]
+        elif required:
+            missing.append(item)
+    return (None if missing else total), missing
+
+
+def run_checks(values: dict[str, float]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+
+    for name, components, target, detail in SIMPLE_CHECKS:
+        expected, missing = _sum_of(values, components)
+        actual = values.get(target)
+        if expected is None or actual is None:
+            checks.append(_skipped(name, missing or [target], detail))
+        else:
+            checks.append(
+                _compare(
+                    name,
+                    expected,
+                    actual,
+                    [item for item, _ in components] + [target],
+                    detail,
+                )
+            )
+
+    # Equity is rarely labelled as a total in these statements, so derive it from
+    # the balance and test the components against that instead.
+    components_total, missing = _sum_of(values, EQUITY_COMPONENTS)
+    total = values.get('total_equity_and_liabilities')
+    liabilities = values.get('total_liabilities')
+    detail = 'share capital plus reserves = total equity and liabilities less total liabilities'
+    if components_total is None or total is None or liabilities is None:
+        pairs = (
+            ('total_equity_and_liabilities', total),
+            ('total_liabilities', liabilities),
+        )
+        missing += [name for name, value in pairs if value is None]
+        checks.append(_skipped('equity_composition', missing, detail))
+    else:
+        checks.append(
+            _compare(
+                'equity_composition',
+                total - liabilities,
+                components_total,
+                [item for item, _ in EQUITY_COMPONENTS]
+                + ['total_equity_and_liabilities', 'total_liabilities'],
+                detail,
+            )
+        )
+
+    return checks
+
+
+def apply_confidence(facts: list[dict[str, Any]], checks: list[dict[str, Any]]) -> None:
+    """Facts that a check used inherit its verdict."""
+    by_item = {fact['line_item']: fact for fact in facts}
+    for check in checks:
+        if check['status'] == 'skipped':
+            continue
+        for item in check['uses']:
+            fact = by_item.get(item)
+            if not fact:
+                continue
+            if check['status'] == 'pass':
+                fact['confidence'] = max(fact['confidence'], 0.9)
+            else:
+                fact['confidence'] = min(fact['confidence'], 0.2)
+                fact['verification'] = 'needs_review'

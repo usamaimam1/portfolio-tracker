@@ -17,12 +17,14 @@ from . import jobs as jobs_mod
 from . import psx
 from .config import Settings
 from .db import Db
-from .documents import PermanentError, handle_download, handle_parse
+from .documents import PermanentError, handle_download, handle_extract, handle_parse
 
 log = logging.getLogger(__name__)
 
 DOWNLOAD_KIND = 'download_document'
 PARSE_KIND = 'parse_document'
+EXTRACT_KIND = 'extract_facts'
+KINDS = (DOWNLOAD_KIND, PARSE_KIND, EXTRACT_KIND)
 
 
 class Worker:
@@ -71,6 +73,9 @@ class Worker:
     def _run_parse(self, job: dict[str, Any]) -> None:
         self._execute(job, lambda j: handle_parse(self.db, self.settings, j))
 
+    def _run_extract(self, job: dict[str, Any]) -> None:
+        self._execute(job, lambda j: handle_extract(self.db, self.settings, j))
+
     # ---------------------------------------------------------------- loops
     def process_once(self) -> int:
         """Claim one batch and run it. Returns how many jobs were handled."""
@@ -78,14 +83,15 @@ class Worker:
             self.db,
             limit=max(self.settings.concurrency * 2, 1),
             worker_id=self.settings.worker_id,
-            kinds=[DOWNLOAD_KIND, PARSE_KIND],
+            kinds=list(KINDS),
         )
         if not claimed:
             return 0
 
         downloads = [job for job in claimed if job['kind'] == DOWNLOAD_KIND]
         parses = [job for job in claimed if job['kind'] == PARSE_KIND]
-        unknown = [job for job in claimed if job['kind'] not in (DOWNLOAD_KIND, PARSE_KIND)]
+        extracts = [job for job in claimed if job['kind'] == EXTRACT_KIND]
+        unknown = [job for job in claimed if job['kind'] not in KINDS]
         for job in unknown:
             jobs_mod.fail(self.db, job, f'unsupported kind {job["kind"]}', retryable=False)
 
@@ -97,11 +103,16 @@ class Worker:
                 for future in as_completed(futures):
                     future.result()
 
-        # Parsing is CPU-bound in pdfminer, so threads would not help.
+        # Parsing and extraction are CPU-bound, so threads would not help.
         for job in parses:
             if self.stopping.is_set():
                 break
             self._run_parse(job)
+
+        for job in extracts:
+            if self.stopping.is_set():
+                break
+            self._run_extract(job)
 
         return len(claimed)
 

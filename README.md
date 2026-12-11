@@ -69,8 +69,9 @@ Run every file in `supabase/migrations/` in filename order.
 
 ### Research pipeline (optional)
 
-Registers PSX filings, downloads them into the `filings` storage bucket, and
-extracts page text for the extractor.
+Registers PSX filings, downloads them into the `filings` storage bucket, extracts
+page text, and turns the statements into facts that have been checked against
+accounting identities.
 
 ```bash
 cd worker
