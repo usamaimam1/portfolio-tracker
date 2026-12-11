@@ -60,6 +60,8 @@ objects, and page text on behalf of every user.
 | `python -m ptw youtube --limit 4` | Register videos and queue transcript fetching |
 | `python -m ptw transcript <document-id>` | Fetch one transcript without the queue |
 | `python -m ptw claims <document-id>` | Extract claims from one transcript |
+| `python -m ptw value FFC` | Compute fair-value scenarios from the latest annual facts |
+| `python -m ptw thesis FFC` | Write the research note from those numbers |
 
 Typical first run:
 
@@ -79,6 +81,8 @@ python -m ptw run --concurrency 4
 | `ingest_youtube` | `{ handle?, channelId?, limit? }` | list the channel, register each video as a transcript document, queue fetching |
 | `fetch_transcript` | `{ documentId, videoId }` | pull captions, write timestamped pages, queue claim extraction |
 | `extract_claims` | `{ documentId, requestedBy }` | DeepSeek over each page, verify quotes, write `claims` |
+| `value_company` | `{ symbol, asOf?, requiredReturn?, … }` | deterministic fair-value scenarios into `valuations` |
+| `write_thesis` | `{ symbol, asOf? }` | DeepSeek prose over the numbers, validated, into `company_theses` |
 
 Jobs are claimed with `claim_jobs(p_limit, p_worker, p_kinds)` — migration 020
 adds the kind filter so a worker never takes a stage it cannot run. Retries use
@@ -150,6 +154,44 @@ tokens and invite guesses), and an answer that is not in that list is stored as
 
 Cost, measured on five videos: ~$0.013 per video, 25 calls, $0.053 total. Usage
 lands in `llm_usage` so the monthly budget is visible.
+
+## Valuation and thesis
+
+`value_company` is arithmetic on facts that already passed the accounting checks.
+Three methods, each with a low/base/high scenario:
+
+| method | formula | what it assumes |
+|---|---|---|
+| `earnings_power` | EPS ÷ required return | no growth; the earnings stream is worth a perpetuity at your hurdle rate |
+| `ddm` | DPS × (1 + g) ÷ (r − g) | dividends grow steadily and the payout is sustainable |
+| `book_value` | BVPS × target P/B | the market should pay a multiple of book for this business |
+
+Assumptions are yours, not the model's: `VALUATION_REQUIRED_RETURN` (0.16),
+`VALUATION_DIVIDEND_GROWTH` (0.05), `VALUATION_TARGET_PB` (1.2), each overridable
+per run. Every row stores the assumptions, the share count and **the ids of the
+facts it used** in `inputs`, so a range can be rebuilt and argued with.
+
+Two details that matter more than they look:
+
+- **The latest full year is the base.** A newer quarter is ignored: valuing on one
+  quarter's EPS would make almost any stock look cheap.
+- **The composite range is the spread of the method base cases**, not the union of
+  every scenario. Mixing one method's downside with another's upside squares the
+  uncertainty and produces a range nobody can act on. Per-method rows keep the
+  scenario spread.
+
+The share count is derived, and the derivation is self-checking: `share capital ÷
+face value` is used only when it reproduces the statement's own EPS to within 2%;
+otherwise the share count is backed out of `profit ÷ EPS`, so a wrong face value
+cannot distort every per-share figure. Which path was taken is stored as
+`shares_source`.
+
+`write_thesis` asks the model for prose over that JSON — facts, checks, valuation
+rows, and the best claims — and then **re-reads every number it wrote**. Any figure
+that is not a formatted variant of an input number (sign ignored, so a cost may be
+quoted as a magnitude) is listed in `validation.unknown_numbers` and the thesis is
+stored as `needs_review`. The prompt also forbids implied arithmetic: it may state
+revenue and cost, but not a margin it computed itself.
 
 ## Behaviour that matters
 

@@ -71,8 +71,8 @@ Run every file in `supabase/migrations/` in filename order.
 
 Registers PSX filings, downloads them into the `filings` storage bucket, extracts
 page text, turns the statements into facts that have been checked against
-accounting identities, and turns stock-market videos into claims with verified
-quotes.
+accounting identities, turns stock-market videos into claims with verified quotes,
+and values a company with a written thesis built only from those numbers.
 
 ```bash
 cd worker
