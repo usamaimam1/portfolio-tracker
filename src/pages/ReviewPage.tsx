@@ -156,6 +156,7 @@ export function ReviewPage() {
         </Button>
       </Stack>
 
+      {queue && (
       <Stack direction="row" spacing={1} mb={3} flexWrap="wrap" useFlexGap>
         <Chip label={`${counts.facts} unverified facts`} size="small" />
         <Chip label={`${counts.claims} unreviewed claims`} size="small" />
@@ -170,6 +171,7 @@ export function ReviewPage() {
           variant={counts.checks ? 'filled' : 'outlined'}
         />
       </Stack>
+      )}
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
@@ -183,7 +185,7 @@ export function ReviewPage() {
         </Box>
       )}
 
-      {!loading && !groups.length && (
+      {!loading && !error && !groups.length && (
         <Alert severity="success">Nothing to review — the queue is empty.</Alert>
       )}
 
