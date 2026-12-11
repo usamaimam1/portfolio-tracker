@@ -1,0 +1,88 @@
+"""Configuration for the research worker.
+
+Every value comes from the environment so the same code runs against the local
+Supabase stack and the hosted project.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _load_dotenv(path: Path) -> None:
+    """Minimal .env loader: this worker should not need python-dotenv."""
+    if not path.is_file():
+        return
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
+
+
+def _int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class Settings:
+    supabase_url: str
+    service_key: str
+    bucket: str = 'filings'
+    worker_id: str = 'ptw-local'
+    concurrency: int = 3
+    # Downloads: PSX trickles bytes and then parks the socket, so we stop on an
+    # idle gap rather than waiting for the stream to end.
+    connect_timeout_s: int = 20
+    idle_timeout_s: int = 30
+    download_deadline_s: int = 900
+    max_download_bytes: int = 20 * 1024 * 1024
+    max_pages: int = 800
+    poll_seconds: int = 5
+
+    @property
+    def rest_url(self) -> str:
+        return f'{self.supabase_url}/rest/v1'
+
+    @property
+    def storage_url(self) -> str:
+        return f'{self.supabase_url}/storage/v1'
+
+
+def load_settings(env_file: str | Path | None = None) -> Settings:
+    if env_file:
+        _load_dotenv(Path(env_file))
+    else:
+        _load_dotenv(Path.cwd() / '.env.local')
+
+    url = os.environ.get('SUPABASE_URL') or os.environ.get('VITE_SUPABASE_URL')
+    key = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
+    if not url or not key:
+        raise SystemExit(
+            'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (worker/.env.example).'
+        )
+
+    return Settings(
+        supabase_url=url.rstrip('/'),
+        service_key=key,
+        bucket=os.environ.get('FILINGS_BUCKET', 'filings'),
+        worker_id=os.environ.get('WORKER_ID', f'ptw-{os.getpid()}'),
+        concurrency=_int('WORKER_CONCURRENCY', 3),
+        connect_timeout_s=_int('PSX_CONNECT_TIMEOUT_S', 20),
+        idle_timeout_s=_int('PSX_IDLE_TIMEOUT_S', 30),
+        download_deadline_s=_int('PSX_DOWNLOAD_DEADLINE_S', 900),
+        max_download_bytes=_int('PSX_MAX_DOWNLOAD_BYTES', 20 * 1024 * 1024),
+        max_pages=_int('WORKER_MAX_PAGES', 800),
+        poll_seconds=_int('WORKER_POLL_SECONDS', 5),
+    )

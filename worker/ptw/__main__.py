@@ -1,0 +1,187 @@
+"""Command line entry point: `python -m ptw <command>`."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import logging
+import sys
+
+import requests
+
+from . import documents, psx
+from . import jobs as jobs_mod
+from .config import load_settings
+from .db import Db
+from .worker import DOWNLOAD_KIND, Worker
+
+
+def _configure_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format='%(asctime)s %(levelname)-7s %(name)s: %(message)s',
+        datefmt='%H:%M:%S',
+    )
+
+
+def cmd_discover(args: argparse.Namespace, db: Db) -> int:
+    session = requests.Session()
+    for symbol in args.symbols:
+        symbol = symbol.strip().upper()
+        try:
+            result = documents.discover_documents(db, session, symbol)
+        except (psx.DownloadError, ValueError) as exc:
+            print(f'{symbol}: {exc}')
+            continue
+        print(
+            f"{symbol}: {result['discovered']} filings, "
+            f"{result['registered']} new, {result['already_known']} known, "
+            f"{result['unlinkable']} unlinkable"
+        )
+    return 0
+
+
+def cmd_backfill(args: argparse.Namespace, db: Db) -> int:
+    session = requests.Session()
+    symbol = args.symbol.strip().upper()
+
+    result = documents.discover_documents(db, session, symbol)
+    print(f"{symbol}: {result['discovered']} filings, {result['registered']} new")
+
+    filters: dict[str, str] = {
+        'source_system': 'eq.psx_financials',
+        'symbol': f'eq.{symbol}',
+    }
+    if not args.include_parsed:
+        filters['parse_state'] = 'in.(registered,failed)'
+
+    rows = db.select(
+        'documents',
+        'id, external_id, parse_state',
+        order='published_at.desc.nullslast',
+        limit=args.limit,
+        **filters,
+    )
+
+    queued = 0
+    for row in rows:
+        job_id = documents.enqueue_job(
+            db, DOWNLOAD_KIND, {'documentId': row['id'], 'symbol': symbol}
+        )
+        if job_id:
+            queued += 1
+    print(f'{symbol}: queued {queued} download job(s)')
+    return 0
+
+
+def cmd_run(args: argparse.Namespace, db: Db) -> int:
+    settings = args.settings
+    if args.concurrency:
+        settings = dataclasses.replace(settings, concurrency=args.concurrency)
+    worker = Worker(settings)
+    worker.install_signal_handlers()
+    if args.loop:
+        worker.run_forever()
+    else:
+        worker.run_until_empty()
+    return 0
+
+
+def cmd_status(args: argparse.Namespace, db: Db) -> int:
+    counts = jobs_mod.queue_status(db)
+    if not counts:
+        print('no jobs')
+    for status in ('queued', 'running', 'done', 'error', 'cancelled'):
+        if status in counts:
+            print(f'{status:>10}: {counts[status]}')
+
+    states: dict[str, int] = {}
+    for row in db.select('documents', 'parse_state'):
+        state = str(row.get('parse_state'))
+        states[state] = states.get(state, 0) + 1
+    for state in sorted(states):
+        print(f'{state:>10}: {states[state]} documents')
+    return 0
+
+
+def cmd_recover(args: argparse.Namespace, db: Db) -> int:
+    count = jobs_mod.recover_stale(db, older_than_minutes=args.minutes)
+    print(f'requeued {count} stale job(s)')
+    return 0
+
+
+def cmd_parse(args: argparse.Namespace, db: Db) -> int:
+    job = {'id': 'adhoc', 'kind': 'parse_document', 'payload': {'documentId': args.document_id}}
+    print(documents.handle_parse(db, args.settings, job))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='ptw',
+        description='Portfolio Tracker research worker: download PSX filings and parse them.',
+    )
+    parser.add_argument('--env-file', help='path to .env file (default: ./.env.local)')
+    parser.add_argument('-v', '--verbose', action='store_true')
+    sub = parser.add_subparsers(dest='command', required=True)
+
+    discover = sub.add_parser('discover', help='register filings from PSX for symbols')
+    discover.add_argument('symbols', nargs='+')
+    discover.set_defaults(func=cmd_discover)
+
+    backfill = sub.add_parser('backfill', help='register filings and queue downloads')
+    backfill.add_argument('symbol')
+    backfill.add_argument('--limit', type=int, default=10)
+    backfill.add_argument('--include-parsed', action='store_true')
+    backfill.set_defaults(func=cmd_backfill)
+
+    run = sub.add_parser('run', help='process queued jobs')
+    run.add_argument('--loop', action='store_true', help='keep polling instead of draining once')
+    run.add_argument('--concurrency', type=int, default=0, help='parallel downloads')
+    run.set_defaults(func=cmd_run)
+
+    status = sub.add_parser('status', help='show queue and document counts')
+    status.set_defaults(func=cmd_status)
+
+    recover = sub.add_parser('recover', help='requeue jobs stuck in running')
+    recover.add_argument('--minutes', type=int, default=20)
+    recover.set_defaults(func=cmd_recover)
+
+    parse = sub.add_parser('parse', help='parse one document id')
+    parse.add_argument('document_id')
+    parse.set_defaults(func=cmd_parse)
+
+    return parser
+
+
+def _env_file_from(argv: list[str]) -> str | None:
+    for index, arg in enumerate(argv):
+        if arg == '--env-file' and index + 1 < len(argv):
+            return argv[index + 1]
+        if arg.startswith('--env-file='):
+            return arg.split('=', 1)[1]
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    settings = load_settings(_env_file_from(argv))
+
+    args = build_parser().parse_args(argv)
+    args.settings = settings
+    _configure_logging(args.verbose)
+
+    db = Db(settings)
+    try:
+        return int(args.func(args, db) or 0)
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:  # noqa: BLE001 - surface a clean message, not a traceback
+        logging.getLogger('ptw').error('%s', exc)
+        if args.verbose:
+            raise
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
