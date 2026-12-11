@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Alert,
   Box,
@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
+import { fetchAiRuns, ingestYoutube } from '../lib/ai-api'
 import { indexLabel } from '../lib/index-labels'
 import {
   computeCustomBucketMetrics,
@@ -349,6 +350,19 @@ export function SettingsPage() {
     setSaved(true)
   }
 
+  const [aiRuns, setAiRuns] = useState<Array<Record<string, unknown>>>([])
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiMsg, setAiMsg] = useState<string | null>(null)
+  const [aiErr, setAiErr] = useState<string | null>(null)
+
+  const reloadAiRuns = useCallback(() => {
+    void fetchAiRuns(10).then((rows) => setAiRuns(rows as Array<Record<string, unknown>>))
+  }, [])
+
+  useEffect(() => {
+    reloadAiRuns()
+  }, [reloadAiRuns])
+
   if (loading) return <Typography color="text.secondary">Loading…</Typography>
 
   const primaryRule = draft.rules[draft.primaryIndex]
@@ -431,6 +445,79 @@ export function SettingsPage() {
           </Box>
         ))}
       </Stack>
+
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 1 }}>
+            Portfolio AI / research ingest
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            YouTube channel <code>@AbdulRehmanNajamOfficial</code> (hold/watch tickers only) and PSX
+            DPS company filings. Set <code>DEEPSEEK_API_KEY</code> on Netlify. Optional:{' '}
+            <code>YOUTUBE_API_KEY</code>, <code>EMBEDDING_API_KEY</code>,{' '}
+            <code>AI_DEFAULT_USER_ID</code> for scheduled ingest.
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mb: 1.5 }}>
+            <Button
+              variant="contained"
+              disabled={aiBusy}
+              onClick={() => {
+                setAiBusy(true)
+                setAiErr(null)
+                setAiMsg(null)
+                void ingestYoutube()
+                  .then((res) => {
+                    const r = res as {
+                      skipped?: string
+                      video?: { title?: string }
+                      symbols?: string[]
+                    }
+                    setAiMsg(
+                      r.skipped
+                        ? r.skipped
+                        : `Ingested: ${r.video?.title ?? 'video'} · ${(r.symbols ?? []).join(', ')}`,
+                    )
+                    reloadAiRuns()
+                  })
+                  .catch((e) => setAiErr(e instanceof Error ? e.message : 'Ingest failed'))
+                  .finally(() => setAiBusy(false))
+              }}
+            >
+              {aiBusy ? 'Ingesting…' : 'Ingest next YouTube video'}
+            </Button>
+          </Stack>
+          {aiMsg && <Alert severity="success" sx={{ mb: 1 }}>{aiMsg}</Alert>}
+          {aiErr && <Alert severity="error" sx={{ mb: 1 }}>{aiErr}</Alert>}
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+            Sync filings and cross-check stances from each holding’s AI tab. Scheduled job runs one
+            YouTube + one DPS symbol after market close when configured.
+          </Typography>
+          {aiRuns.length > 0 && (
+            <Stack spacing={0.75}>
+              {aiRuns.map((run) => (
+                <Typography key={String(run.id)} variant="body2">
+                  <Chip size="small" label={String(run.kind)} sx={{ mr: 1 }} />
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={
+                      run.status === 'success'
+                        ? 'success'
+                        : run.status === 'error'
+                          ? 'error'
+                          : 'default'
+                    }
+                    label={String(run.status)}
+                    sx={{ mr: 1 }}
+                  />
+                  {run.started_at ? new Date(String(run.started_at)).toLocaleString() : ''}
+                  {run.error ? ` · ${String(run.error)}` : ''}
+                </Typography>
+              ))}
+            </Stack>
+          )}
+        </CardContent>
+      </Card>
     </Stack>
   )
 }

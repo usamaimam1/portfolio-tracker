@@ -62,6 +62,7 @@ export interface Dividend {
   user_id: string
   symbol: string
   payment_date: string
+  /** Net dividend amount (PKR). */
   amount: number
   dividend_per_share: number | null
   shares_eligible: number | null
@@ -69,6 +70,12 @@ export interface Dividend {
   portfolio_owner_id: string | null
   notes: string | null
   created_at: string
+  /** Broker/CDC event id — unique per user when present. */
+  event_id: string | null
+  security_name: string | null
+  financial_year: string | null
+  gross_amount: number | null
+  status: string | null
 }
 
 export interface PartySummaryRow {

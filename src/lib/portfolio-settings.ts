@@ -512,3 +512,152 @@ export function getPlannerConstraints(
     customRestShouldHold: rule.customRestShouldHold,
   }
 }
+
+export interface AllocationBucketSpend {
+  id: 'topN' | 'indexCustom' | 'offIndex'
+  label: string
+  priority: number
+  symbols: string[]
+  marketValue: number
+  costBasis: number
+  marketPct: number
+  costPct: number
+  /** Target portfolio weight from Settings (null when no fixed sub-target). */
+  targetPct: number | null
+  gapPct: number | null
+}
+
+export interface AllocationSpendSummary {
+  indexCode: BenchmarkIndex
+  topNCount: number
+  topNBudgetPct: number
+  restBudgetPct: number
+  totalMarketValue: number
+  totalCostBasis: number
+  buckets: AllocationBucketSpend[]
+  customCombined: {
+    marketValue: number
+    costBasis: number
+    marketPct: number
+    costPct: number
+    targetPct: number
+    gapPct: number
+    symbolCount: number
+  }
+  guidance: string
+  priorityHint: 'fund-top-n' | 'fund-custom' | 'balanced'
+}
+
+/** Compare cost + market value in Top N vs in-index custom vs off-index vs Settings targets. */
+export function summarizeAllocationSpend(
+  holdings: Holding[],
+  constituents: IndexConstituent[],
+  rule: IndexPortfolioRule,
+  indexCode: BenchmarkIndex,
+): AllocationSpendSummary {
+  const topNSymbols = getTopNSymbolsFromConstituents(constituents, rule.topNCount)
+  const indexSymbols = new Set(constituents.map((c) => normalizeSymbol(c.symbol)))
+
+  const totalMarketValue = holdings.reduce((sum, h) => sum + h.marketValue, 0)
+  const totalCostBasis = holdings.reduce((sum, h) => sum + h.costBasis, 0)
+
+  const topNHoldings: Holding[] = []
+  const indexCustomHoldings: Holding[] = []
+  const offIndexHoldings: Holding[] = []
+
+  for (const h of holdings) {
+    if (h.quantity <= 0) continue
+    if (topNSymbols.has(h.symbol)) topNHoldings.push(h)
+    else if (indexSymbols.has(h.symbol)) indexCustomHoldings.push(h)
+    else offIndexHoldings.push(h)
+  }
+
+  const pct = (part: number, total: number) => (total > 0 ? (part / total) * 100 : 0)
+
+  const buildBucket = (
+    id: AllocationBucketSpend['id'],
+    label: string,
+    priority: number,
+    rows: Holding[],
+    targetPct: number | null,
+  ): AllocationBucketSpend => {
+    const marketValue = rows.reduce((sum, h) => sum + h.marketValue, 0)
+    const costBasis = rows.reduce((sum, h) => sum + h.costBasis, 0)
+    const marketPct = pct(marketValue, totalMarketValue)
+    const costPct = pct(costBasis, totalCostBasis)
+    return {
+      id,
+      label,
+      priority,
+      symbols: rows.map((h) => h.symbol).sort((a, b) => a.localeCompare(b)),
+      marketValue,
+      costBasis,
+      marketPct,
+      costPct,
+      targetPct,
+      gapPct: targetPct == null ? null : marketPct - targetPct,
+    }
+  }
+
+  const restBudgetPct = 100 - rule.topNBudgetPct
+  const buckets = [
+    buildBucket(
+      'topN',
+      `Top ${rule.topNCount} (${indexCode})`,
+      1,
+      topNHoldings,
+      rule.topNBudgetPct,
+    ),
+    buildBucket('indexCustom', 'In index · outside Top N', 2, indexCustomHoldings, null),
+    buildBucket('offIndex', 'Off-index holdings', 3, offIndexHoldings, null),
+  ]
+
+  const customMarket =
+    buckets[1].marketValue + buckets[2].marketValue
+  const customCost = buckets[1].costBasis + buckets[2].costBasis
+  const customMarketPct = pct(customMarket, totalMarketValue)
+  const customCostPct = pct(customCost, totalCostBasis)
+  const customCombined = {
+    marketValue: customMarket,
+    costBasis: customCost,
+    marketPct: customMarketPct,
+    costPct: customCostPct,
+    targetPct: restBudgetPct,
+    gapPct: customMarketPct - restBudgetPct,
+    symbolCount: buckets[1].symbols.length + buckets[2].symbols.length,
+  }
+
+  const topGap = buckets[0].gapPct ?? 0
+  let priorityHint: AllocationSpendSummary['priorityHint'] = 'balanced'
+  let guidance: string
+
+  if (totalMarketValue <= 0) {
+    guidance = 'Add holdings to compare spend against your Top N / custom targets.'
+  } else if (topGap < -2) {
+    priorityHint = 'fund-top-n'
+    guidance = `Top ${rule.topNCount} is ${Math.abs(topGap).toFixed(1)}pp under the ${rule.topNBudgetPct}% target — prioritize index Top N buys before custom or off-index.`
+  } else if (topGap > 2) {
+    priorityHint = 'fund-custom'
+    guidance = `Top ${rule.topNCount} is ${topGap.toFixed(1)}pp over target — next capital can go to in-index custom, then off-index (${restBudgetPct}% remainder).`
+  } else if (customCombined.gapPct > 2) {
+    priorityHint = 'fund-top-n'
+    guidance = `Custom bucket is overweight vs the ${restBudgetPct}% remainder — favor Top N names on the next buy.`
+  } else {
+    priorityHint = 'balanced'
+    guidance = `Near target: ~${rule.topNBudgetPct}% Top N, ~${restBudgetPct}% custom. Keep funding in priority order — Top N, then in-index custom, then off-index.`
+  }
+
+  return {
+    indexCode,
+    topNCount: rule.topNCount,
+    topNBudgetPct: rule.topNBudgetPct,
+    restBudgetPct,
+    totalMarketValue,
+    totalCostBasis,
+    buckets,
+    customCombined,
+    guidance,
+    priorityHint,
+  }
+}
+
