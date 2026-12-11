@@ -17,14 +17,28 @@ from . import jobs as jobs_mod
 from . import psx
 from .config import Settings
 from .db import Db
-from .documents import PermanentError, handle_download, handle_extract, handle_parse
+from .documents import (
+    PermanentError,
+    handle_download,
+    handle_extract,
+    handle_parse,
+)
+from .memos import handle_extract_claims, handle_fetch_transcript, handle_ingest_youtube
 
 log = logging.getLogger(__name__)
 
 DOWNLOAD_KIND = 'download_document'
 PARSE_KIND = 'parse_document'
 EXTRACT_KIND = 'extract_facts'
-KINDS = (DOWNLOAD_KIND, PARSE_KIND, EXTRACT_KIND)
+YOUTUBE_KIND = 'ingest_youtube'
+TRANSCRIPT_KIND = 'fetch_transcript'
+CLAIMS_KIND = 'extract_claims'
+
+KINDS = (DOWNLOAD_KIND, PARSE_KIND, EXTRACT_KIND, YOUTUBE_KIND, TRANSCRIPT_KIND, CLAIMS_KIND)
+
+# Network-bound stages run a few at a time; CPU-bound and paid stages run one
+# at a time so a bad batch cannot burn the LLM budget.
+PARALLEL_KINDS = (DOWNLOAD_KIND, TRANSCRIPT_KIND)
 
 
 class Worker:
@@ -47,13 +61,27 @@ class Worker:
         self.stopping.set()
 
     # -------------------------------------------------------------- execute
-    def _execute(
-        self, job: dict[str, Any], handler: Callable[[dict[str, Any]], dict[str, Any]]
-    ) -> None:
+    def _handler(self, job: dict[str, Any]) -> Callable[[], dict[str, Any]]:
+        kind = job['kind']
+        if kind == DOWNLOAD_KIND:
+            return lambda: handle_download(self.db, self.settings, job, self._session())
+        if kind == TRANSCRIPT_KIND:
+            return lambda: handle_fetch_transcript(self.db, self.settings, job)
+        if kind == YOUTUBE_KIND:
+            return lambda: handle_ingest_youtube(self.db, self.settings, job)
+        if kind == PARSE_KIND:
+            return lambda: handle_parse(self.db, self.settings, job)
+        if kind == EXTRACT_KIND:
+            return lambda: handle_extract(self.db, self.settings, job)
+        if kind == CLAIMS_KIND:
+            return lambda: handle_extract_claims(self.db, self.settings, job)
+        raise PermanentError(f'unsupported kind {kind}')
+
+    def _execute(self, job: dict[str, Any]) -> None:
         label = f"{job['kind']} {job['id'][:8]}"
         started = time.monotonic()
         try:
-            result = handler(job)
+            result = self._handler(job)()
             jobs_mod.complete(self.db, job)
             log.info('%s done in %.1fs: %s', label, time.monotonic() - started, result)
         except PermanentError as exc:
@@ -63,18 +91,6 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - a bad job must not kill the loop
             log.exception('%s crashed', label)
             jobs_mod.fail(self.db, job, f'{type(exc).__name__}: {exc}', retryable=True)
-
-    def _run_download(self, job: dict[str, Any]) -> None:
-        self._execute(
-            job,
-            lambda j: handle_download(self.db, self.settings, j, self._session()),
-        )
-
-    def _run_parse(self, job: dict[str, Any]) -> None:
-        self._execute(job, lambda j: handle_parse(self.db, self.settings, j))
-
-    def _run_extract(self, job: dict[str, Any]) -> None:
-        self._execute(job, lambda j: handle_extract(self.db, self.settings, j))
 
     # ---------------------------------------------------------------- loops
     def process_once(self) -> int:
@@ -88,31 +104,19 @@ class Worker:
         if not claimed:
             return 0
 
-        downloads = [job for job in claimed if job['kind'] == DOWNLOAD_KIND]
-        parses = [job for job in claimed if job['kind'] == PARSE_KIND]
-        extracts = [job for job in claimed if job['kind'] == EXTRACT_KIND]
-        unknown = [job for job in claimed if job['kind'] not in KINDS]
-        for job in unknown:
-            jobs_mod.fail(self.db, job, f'unsupported kind {job["kind"]}', retryable=False)
+        parallel = [job for job in claimed if job['kind'] in PARALLEL_KINDS]
+        serial = [job for job in claimed if job['kind'] not in PARALLEL_KINDS]
 
-        # Downloads are network-bound and PSX throttles per connection, so a few
-        # in flight turn a 6-minute file into 6 minutes for several files.
-        if downloads:
+        if parallel:
             with ThreadPoolExecutor(max_workers=self.settings.concurrency) as pool:
-                futures = {pool.submit(self._run_download, job): job for job in downloads}
+                futures = {pool.submit(self._execute, job): job for job in parallel}
                 for future in as_completed(futures):
                     future.result()
 
-        # Parsing and extraction are CPU-bound, so threads would not help.
-        for job in parses:
+        for job in serial:
             if self.stopping.is_set():
                 break
-            self._run_parse(job)
-
-        for job in extracts:
-            if self.stopping.is_set():
-                break
-            self._run_extract(job)
+            self._execute(job)
 
         return len(claimed)
 

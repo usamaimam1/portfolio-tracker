@@ -25,6 +25,16 @@ def _load_dotenv(path: Path) -> None:
         os.environ.setdefault(key, value)
 
 
+def _float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 def _int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     if not raw:
@@ -52,6 +62,17 @@ class Settings:
     poll_seconds: int = 5
     # Facts are user-scoped; jobs without a requester fall back to this account.
     facts_owner_user_id: str | None = None
+    # YouTube ingest
+    youtube_handle: str = '@AbdulRehmanNajamOfficial'
+    youtube_channel_id: str | None = None
+    youtube_api_key: str | None = None
+    youtube_limit: int = 15
+    # DeepSeek
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str = 'https://api.deepseek.com'
+    deepseek_model: str = 'deepseek-chat'
+    llm_input_usd_per_mtok: float = 0.27
+    llm_output_usd_per_mtok: float = 1.10
 
     @property
     def rest_url(self) -> str:
@@ -88,4 +109,13 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         max_pages=_int('WORKER_MAX_PAGES', 800),
         poll_seconds=_int('WORKER_POLL_SECONDS', 5),
         facts_owner_user_id=os.environ.get('FACTS_OWNER_USER_ID') or None,
+        youtube_handle=os.environ.get('YOUTUBE_HANDLE', '@AbdulRehmanNajamOfficial'),
+        youtube_channel_id=os.environ.get('YOUTUBE_CHANNEL_ID') or None,
+        youtube_api_key=os.environ.get('YOUTUBE_API_KEY') or None,
+        youtube_limit=_int('YOUTUBE_LIMIT', 15),
+        deepseek_api_key=os.environ.get('DEEPSEEK_API_KEY') or None,
+        deepseek_base_url=os.environ.get('DEEPSEEK_BASE_URL', 'https://api.deepseek.com').rstrip('/'),
+        deepseek_model=os.environ.get('DEEPSEEK_MODEL', 'deepseek-chat'),
+        llm_input_usd_per_mtok=_float('LLM_INPUT_USD_PER_MTOK', 0.27),
+        llm_output_usd_per_mtok=_float('LLM_OUTPUT_USD_PER_MTOK', 1.10),
     )
