@@ -236,9 +236,17 @@ def cmd_review(args: argparse.Namespace, db: Db) -> int:
             print(f'no documents or claims for {symbol}')
             return 1
     elif args.all:
-        targets = [str(row['id']) for row in db.select('documents', 'id')]
+        # Review what actually produced facts or claims. Iterating every
+        # registered filing hits PostgREST's 1000-row cap and skips most of them.
+        targets = sorted(
+            {
+                str(row['source_document_id'])
+                for table in ('facts', 'claims')
+                for row in db.select(table, 'source_document_id', limit=1000)
+            }
+        )
         if not targets:
-            print('no documents to review')
+            print('nothing to review yet — run discover/backfill first')
             return 1
 
     if not targets and not args.dividends:
