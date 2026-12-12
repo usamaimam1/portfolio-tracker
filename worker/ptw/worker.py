@@ -24,6 +24,7 @@ from .documents import (
     handle_parse,
 )
 from .memos import handle_extract_claims, handle_fetch_transcript, handle_ingest_youtube
+from .reviewer import handle_review
 from .thesis import handle_thesis
 from .valuation import handle_value
 
@@ -37,6 +38,7 @@ TRANSCRIPT_KIND = 'fetch_transcript'
 CLAIMS_KIND = 'extract_claims'
 VALUE_KIND = 'value_company'
 THESIS_KIND = 'write_thesis'
+REVIEW_KIND = 'review_document'
 
 KINDS = (
     DOWNLOAD_KIND,
@@ -47,6 +49,7 @@ KINDS = (
     CLAIMS_KIND,
     VALUE_KIND,
     THESIS_KIND,
+    REVIEW_KIND,
 )
 
 # Network-bound stages run a few at a time; CPU-bound and paid stages run one
@@ -92,6 +95,8 @@ class Worker:
             return lambda: handle_value(self.db, self.settings, job)
         if kind == THESIS_KIND:
             return lambda: handle_thesis(self.db, self.settings, job)
+        if kind == REVIEW_KIND:
+            return lambda: handle_review(self.db, self.settings, job)
         raise PermanentError(f'unsupported kind {kind}')
 
     def _execute(self, job: dict[str, Any]) -> None:

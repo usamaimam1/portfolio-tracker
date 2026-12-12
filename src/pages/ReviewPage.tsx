@@ -10,6 +10,7 @@ import {
   Divider,
   Link,
   Stack,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import CheckOutlinedIcon from '@mui/icons-material/CheckOutlined'
@@ -25,6 +26,8 @@ import {
   youtubeTimestamp,
   type CompanyReview,
   type ReviewQueue,
+  type ReviewSuggestion,
+  type SuggestionIndex,
 } from '../lib/review-api'
 
 const UNIT_LABEL: Record<string, string> = {
@@ -89,6 +92,13 @@ export function ReviewPage() {
   }, [])
 
   const groups = useMemo(() => (queue ? groupByCompany(queue) : []), [queue])
+  const flagged = useMemo(
+    () =>
+      Object.values(queue?.suggestions ?? {}).filter(
+        (suggestion) => suggestion.verdict === 'suspect' || suggestion.verdict === 'duplicate',
+      ).length,
+    [queue],
+  )
 
   const drop = (kind: 'facts' | 'claims' | 'theses', id: string) => {
     setQueue((previous) => {
@@ -170,6 +180,12 @@ export function ReviewPage() {
           color={counts.checks ? 'error' : 'default'}
           variant={counts.checks ? 'filled' : 'outlined'}
         />
+        <Chip
+          label={`${flagged} flagged by checks`}
+          size="small"
+          color={flagged ? 'warning' : 'default'}
+          variant={flagged ? 'filled' : 'outlined'}
+        />
       </Stack>
       )}
 
@@ -195,6 +211,7 @@ export function ReviewPage() {
             key={group.symbol}
             group={group}
             queue={queue}
+            suggestions={queue?.suggestions ?? {}}
             busy={busy}
             onFact={onFact}
             onClaim={onClaim}
@@ -203,6 +220,25 @@ export function ReviewPage() {
         ))}
       </Stack>
     </Box>
+  )
+}
+
+function CheckBadge({ suggestion }: { suggestion?: ReviewSuggestion }) {
+  if (!suggestion) {
+    return <Chip size="small" variant="outlined" label="not checked" sx={{ opacity: 0.6 }} />
+  }
+  const suspect = suggestion.verdict === 'suspect' || suggestion.verdict === 'duplicate'
+  const label = suggestion.verdict === 'duplicate' ? 'duplicate' : suspect ? 'check' : 'checked'
+  const detail = suggestion.findings.map((finding) => finding.message).join(' · ')
+  return (
+    <Tooltip title={detail || 'no findings'}>
+      <Chip
+        size="small"
+        label={label}
+        color={suspect ? 'warning' : 'success'}
+        variant={suspect ? 'filled' : 'outlined'}
+      />
+    </Tooltip>
   )
 }
 
@@ -245,6 +281,7 @@ function ThesisMarkdown({ markdown }: { markdown: string }) {
 function CompanyCard({
   group,
   queue,
+  suggestions,
   busy,
   onFact,
   onClaim,
@@ -252,6 +289,7 @@ function CompanyCard({
 }: {
   group: CompanyReview
   queue: ReviewQueue | null
+  suggestions: SuggestionIndex
   busy: string | null
   onFact: (id: string, decision: 'verified' | 'rejected') => void
   onClaim: (id: string, decision: 'verified' | 'rejected') => void
@@ -282,9 +320,12 @@ function CompanyCard({
                   justifyContent="space-between"
                 >
                   <Box>
-                    <Typography variant="body2" fontWeight={500}>
-                      {humanise(fact.line_item)}
-                    </Typography>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                      <Typography variant="body2" fontWeight={500}>
+                        {humanise(fact.line_item)}
+                      </Typography>
+                      <CheckBadge suggestion={suggestions[`fact:${fact.id}`]} />
+                    </Stack>
                     <Typography variant="caption" color="text.secondary">
                       {amount(fact.value)} {UNIT_LABEL[fact.unit] ?? fact.unit} · {fact.statement} ·{' '}
                       {fact.period_end}
@@ -330,6 +371,7 @@ function CompanyCard({
                   <Stack key={claim.id} spacing={0.5}>
                     <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                       <Chip size="small" color={stanceColour(claim.stance)} label={claim.stance} />
+                      <CheckBadge suggestion={suggestions[`claim:${claim.id}`]} />
                       <Typography variant="caption" color="text.secondary">
                         {document?.title ? `${document.title.slice(0, 44)} · ` : ''}
                         {claim.kind}
@@ -383,9 +425,12 @@ function CompanyCard({
             </Typography>
             {group.theses.map((thesis) => (
               <Box key={thesis.id} mb={1}>
-                <Typography variant="caption" color="text.secondary">
-                  as of {thesis.as_of}
-                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant="caption" color="text.secondary">
+                    as of {thesis.as_of}
+                  </Typography>
+                  <CheckBadge suggestion={suggestions[`thesis:${thesis.id}`]} />
+                </Stack>
                 <Box
                   sx={{
                     bgcolor: 'action.hover',
