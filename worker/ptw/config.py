@@ -55,9 +55,13 @@ class Settings:
     # Downloads: PSX trickles bytes and then parks the socket, so we stop on an
     # idle gap rather than waiting for the stream to end.
     connect_timeout_s: int = 20
-    idle_timeout_s: int = 30
-    download_deadline_s: int = 900
+    # PSX stalls for tens of seconds mid-transfer; a short idle window turns a
+    # slow download into a truncated one and the retry starts from zero.
+    idle_timeout_s: int = 90
+    download_deadline_s: int = 1800
     max_download_bytes: int = 20 * 1024 * 1024
+    # PSX closes a connection at ~6 MB / ~11 min; above this a file cannot arrive.
+    max_transport_bytes: int = 7_000_000
     max_pages: int = 800
     poll_seconds: int = 5
     # Facts are user-scoped; jobs without a requester fall back to this account.
@@ -107,9 +111,10 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         worker_id=os.environ.get('WORKER_ID', f'ptw-{os.getpid()}'),
         concurrency=_int('WORKER_CONCURRENCY', 3),
         connect_timeout_s=_int('PSX_CONNECT_TIMEOUT_S', 20),
-        idle_timeout_s=_int('PSX_IDLE_TIMEOUT_S', 30),
-        download_deadline_s=_int('PSX_DOWNLOAD_DEADLINE_S', 900),
+        idle_timeout_s=_int('PSX_IDLE_TIMEOUT_S', 90),
+        download_deadline_s=_int('PSX_DOWNLOAD_DEADLINE_S', 1800),
         max_download_bytes=_int('PSX_MAX_DOWNLOAD_BYTES', 20 * 1024 * 1024),
+        max_transport_bytes=_int('PSX_MAX_TRANSPORT_BYTES', 7_000_000),
         max_pages=_int('WORKER_MAX_PAGES', 800),
         poll_seconds=_int('WORKER_POLL_SECONDS', 5),
         facts_owner_user_id=os.environ.get('FACTS_OWNER_USER_ID') or None,

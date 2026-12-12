@@ -25,6 +25,8 @@ import requests
 PSX_FINANCIALS_ORIGIN = 'https://financials.psx.com.pk'
 PSX_FILING_INDEX_URL = f'{PSX_FINANCIALS_ORIGIN}/annQtrStmts.php'
 
+DPS_DOCUMENT_URL = 'https://dps.psx.com.pk/download/document/{id}.pdf'
+
 PSX_HEADERS = {
     'User-Agent': (
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -228,6 +230,26 @@ def looks_complete(body: bytes) -> tuple[bool, str]:
     if len(body) < 64:
         return False, f'body too short ({len(body)} bytes)'
     return True, 'other'
+
+
+def probe_filing_size(session: requests.Session, external_id: str, timeout: int = 25) -> int | None:
+    """Ask the DPS mirror how big a filing is, without downloading it.
+
+    PSX cuts a download after roughly six megabytes or eleven minutes, so a
+    filing above that ceiling can never arrive. Checking first turns an
+    eleven-minute attempt into a one-second HEAD.
+    """
+    url = DPS_DOCUMENT_URL.format(id=external_id)
+    try:
+        response = session.head(url, headers=PSX_HEADERS, timeout=timeout, allow_redirects=True)
+    except requests.RequestException:
+        return None
+    if response.status_code != 200:
+        return None
+    length = response.headers.get('content-length')
+    if not length or not length.isdigit():
+        return None
+    return int(length)
 
 
 def fetch_filing_index(session: requests.Session, symbol: str, timeout: int = 25) -> FilingIndex:

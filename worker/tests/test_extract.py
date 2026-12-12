@@ -229,6 +229,71 @@ def test_a_failing_check_marks_its_facts_for_review():
     assert by_item['gross_profit']['verification'] == 'needs_review'
 
 
+# ---------------------------------------------------------- layout variants
+def test_headings_that_wrap_or_carry_a_prefix_are_recognised():
+    assert extract.classify_page(
+        'STATEMENT OF\nFINANCIAL POSITION\nAs at June 30, 2025\nNote June 30, 2025'
+    ) == 'BS'
+    assert extract.classify_page(
+        'Unconsolidated Statement of Profit or\nLoss and Other Comprehensive Income\n'
+        'For the year ended June 30, 2025'
+    ) == 'IS'
+    assert extract.classify_page('CONSOLIDATED STATEMENT OF CASH FLOWS\nFor the year ended') == 'CF'
+
+
+def test_a_summary_table_is_not_mistaken_for_a_statement():
+    assert extract.classify_page(
+        'Six Years at a Glance\n2025 2024 2023 2022 2021 2020\n'
+        'Statement of Profit or Loss Summary\nRevenue 52,108,997'
+    ) is None
+
+
+def test_period_written_as_at_or_as_a_range():
+    assert extract.parse_period(
+        'UNCONSOLIDATED STATEMENT\nAt December 31, 2024'
+    ) == date(2024, 12, 31)
+    assert extract.parse_period(
+        'For the period from March 21, 2024 to December 31, 2024'
+    ) == date(2024, 12, 31)
+
+
+def test_company_style_profit_or_loss_labels_map_to_canonical_items():
+    cases = {
+        'SALES - NET': 'revenue',
+        'Revenue from contracts with customers': 'revenue',
+        'Administrative and general expenses': 'admin_cost',
+        'Marketing and distribution expenses': 'distribution_cost',
+        'Distribution and marketing expenses': 'distribution_cost',
+        'OPERATING PROFIT': 'operating_profit',
+        'Financial Charges': 'finance_cost',
+        'PROFIT BEFORE INCOME TAXES AND FINAL TAXES': 'profit_before_tax_and_final_tax',
+        'Profit before income taxes and levies': 'profit_before_tax_and_final_tax',
+        'Taxation - Final taxes': 'final_taxes',
+        'Levy – final taxes': 'final_taxes',
+        'Taxation - Income tax': 'taxation',
+        'Profit after income tax': 'profit_after_tax',
+        'Profit after tax for the year': 'profit_after_tax',
+    }
+    for label, expected in cases.items():
+        assert extract.match_line_item(label, 'IS') == expected, label
+
+
+def test_operating_identity_accepts_expenses_printed_without_parentheses():
+    values = {
+        'revenue': 13_153_521_857.0,
+        'cost_of_sales': -11_135_913_539.0,
+        'gross_profit': 2_017_608_318.0,
+        'distribution_cost': 191_248_622.0,
+        'admin_cost': 222_111_434.0,
+        'finance_cost': -329_672_942.0,
+        'other_income': 198_270_120.0,
+        'other_expenses': -118_335_610.0,
+        'profit_before_tax_and_final_tax': 1_354_509_830.0,
+    }
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+    assert checks['operating_profit_identity']['status'] == 'pass'
+
+
 # ------------------------------------------------------------------ quarterly
 def q1_facts() -> dict[str, float]:
     result = extract.extract_statement_facts(Q1_PAGES, symbol='FFC', document_id='doc-q1')
