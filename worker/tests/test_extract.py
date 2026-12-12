@@ -201,6 +201,25 @@ def test_bank_labels_map_to_canonical_items():
         assert extract.match_line_item(label, 'IS') == expected, label
 
 
+def test_bank_balance_sheet_labels():
+    cases = {
+        'Cash and balances with treasury banks': 'cash_and_bank',
+        'Balances with other banks': 'balances_with_banks',
+        'Lendings to financial institutions': 'lendings_to_fi',
+        'Due from financial institutions': 'due_from_fi',
+        'Due to financial institutions': 'due_to_fi',
+        'Investments': 'investments',
+        'Islamic financing and related assets': 'financing_assets',
+        'Bills payable': 'bills_payable',
+        'Deposits and other accounts': 'deposits',
+        'Borrowings': 'borrowings',
+        'Other assets': 'other_assets',
+        'Total Assets': 'total_assets',
+    }
+    for label, expected in cases.items():
+        assert extract.match_line_item(label, 'BS') == expected, label
+
+
 def test_bank_profit_and_loss_heading():
     assert extract.classify_page(
         'CONDENSED INTERIM UNCONSOLIDATED\nSTATEMENT OF PROFIT AND LOSS ACCOUNT (UNAUDITED)\n'
