@@ -54,14 +54,25 @@ def cmd_backfill(args: argparse.Namespace, db: Db) -> int:
     }
     if not args.include_parsed:
         filters['parse_state'] = 'in.(registered,failed)'
+    if args.kind == 'quarter':
+        filters['doc_kind'] = 'in.(q1,q2,q3,q4)'
+    elif args.kind:
+        filters['doc_kind'] = f'eq.{args.kind}'
 
     rows = db.select(
         'documents',
-        'id, external_id, parse_state',
+        'id, external_id, parse_state, parse_error',
         order='published_at.desc.nullslast',
-        limit=args.limit,
+        limit=max(args.limit * 3, args.limit),
         **filters,
     )
+    if not args.force:
+        rows = [
+            row
+            for row in rows
+            if 'too large for transport' not in (row.get('parse_error') or '')
+        ]
+    rows = rows[: args.limit]
 
     queued = 0
     for row in rows:
@@ -258,6 +269,10 @@ def build_parser() -> argparse.ArgumentParser:
     backfill.add_argument('symbol')
     backfill.add_argument('--limit', type=int, default=10)
     backfill.add_argument('--include-parsed', action='store_true')
+    backfill.add_argument('--force', action='store_true', help='retry filings marked too large')
+    backfill.add_argument(
+        '--kind', default=None, choices=['annual', 'quarter', 'q1', 'q2', 'q3', 'q4']
+    )
     backfill.set_defaults(func=cmd_backfill)
 
     run = sub.add_parser('run', help='process queued jobs')

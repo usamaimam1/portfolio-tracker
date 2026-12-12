@@ -60,6 +60,8 @@ class Settings:
     idle_timeout_s: int = 90
     download_deadline_s: int = 1800
     max_download_bytes: int = 20 * 1024 * 1024
+    # PSX closes a connection at ~6 MB / ~11 min; above this a file cannot arrive.
+    max_transport_bytes: int = 7_000_000
     max_pages: int = 800
     poll_seconds: int = 5
     # Facts are user-scoped; jobs without a requester fall back to this account.
@@ -112,6 +114,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         idle_timeout_s=_int('PSX_IDLE_TIMEOUT_S', 90),
         download_deadline_s=_int('PSX_DOWNLOAD_DEADLINE_S', 1800),
         max_download_bytes=_int('PSX_MAX_DOWNLOAD_BYTES', 20 * 1024 * 1024),
+        max_transport_bytes=_int('PSX_MAX_TRANSPORT_BYTES', 7_000_000),
         max_pages=_int('WORKER_MAX_PAGES', 800),
         poll_seconds=_int('WORKER_POLL_SECONDS', 5),
         facts_owner_user_id=os.environ.get('FACTS_OWNER_USER_ID') or None,

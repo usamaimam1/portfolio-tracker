@@ -124,6 +124,19 @@ def handle_download(
         f'{psx.PSX_FINANCIALS_ORIGIN}/lib/DownloadPDF.php?id={external_id}'
     )
 
+    size = psx.probe_filing_size(session, str(external_id))
+    if size is not None and size > settings.max_transport_bytes:
+        message = (
+            f'too large for transport: {size / 1_048_576:.1f} MB exceeds the '
+            f'{settings.max_transport_bytes / 1_048_576:.0f} MB ceiling'
+        )
+        db.update(
+            'documents',
+            {'id': f'eq.{document_id}'},
+            {'parse_state': 'failed', 'parse_error': message, 'updated_at': utc_now()},
+        )
+        raise psx.DownloadError(message, retryable=False)
+
     log.info('downloading %s %s', doc.get('symbol'), external_id)
     body = psx.download_filing(
         session,
