@@ -17,6 +17,7 @@ import CheckOutlinedIcon from '@mui/icons-material/CheckOutlined'
 import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined'
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined'
 import { usePortfolioContext } from '../context/PortfolioContext'
+import { MarkdownNote } from '../components/MarkdownNote'
 import {
   fetchReviewQueue,
   groupByCompany,
@@ -242,42 +243,6 @@ function CheckBadge({ suggestion }: { suggestion?: ReviewSuggestion }) {
   )
 }
 
-function ThesisMarkdown({ markdown }: { markdown: string }) {
-  const blocks = markdown.split('\n').filter((line) => line.trim())
-  return (
-    <>
-      {blocks.map((line, index) => {
-        if (line.startsWith('### ')) {
-          return (
-            <Typography key={index} variant="subtitle2" fontWeight={700} mt={1}>
-              {line.slice(4)}
-            </Typography>
-          )
-        }
-        if (line.startsWith('## ')) {
-          return (
-            <Typography key={index} variant="subtitle1" fontWeight={700} mt={1.5}>
-              {line.slice(3)}
-            </Typography>
-          )
-        }
-        if (line.startsWith('- ')) {
-          return (
-            <Typography key={index} variant="body2" sx={{ pl: 2 }}>
-              • {line.slice(2)}
-            </Typography>
-          )
-        }
-        return (
-          <Typography key={index} variant="body2" paragraph sx={{ mb: 1 }}>
-            {line}
-          </Typography>
-        )
-      })}
-    </>
-  )
-}
-
 function CompanyCard({
   group,
   queue,
@@ -441,7 +406,7 @@ function CompanyCard({
                     overflow: 'auto',
                   }}
                 >
-                  <ThesisMarkdown markdown={thesis.markdown} />
+                  <MarkdownNote markdown={thesis.markdown} />
                 </Box>
                 <Button
                   size="small"
