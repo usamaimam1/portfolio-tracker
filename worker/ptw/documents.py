@@ -11,7 +11,7 @@ from typing import Any
 import pdfplumber
 import requests
 
-from . import psx
+from . import ocr, psx
 from .config import Settings
 from .db import Db, DbError, chunks, in_filter
 from .extract import apply_confidence, extract_statement_facts, run_checks
@@ -276,6 +276,14 @@ def handle_parse(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
     log.info('parsing %s %s', doc.get('symbol'), storage_path)
     body = db.download_object(storage_path)
     pages, total_pages = extract_pages(body, settings.max_pages)
+
+    recovered = 0
+    if settings.ocr_enabled:
+        pages, recovered = ocr.fill_scanned_pages(
+            pages, body, max_pages=settings.ocr_max_pages, psm=settings.ocr_psm
+        )
+        if recovered:
+            log.info('OCR recovered %d page(s) in %s', recovered, storage_path)
 
     if not pages:
         raise PermanentError('PDF has no pages')
