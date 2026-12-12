@@ -63,6 +63,10 @@ class Settings:
     # PSX closes a connection at ~6 MB / ~11 min; above this a file cannot arrive.
     max_transport_bytes: int = 7_000_000
     max_pages: int = 800
+    # OCR runs only when the tesseract binary is present.
+    ocr_enabled: bool = True
+    ocr_max_pages: int = 60
+    ocr_psm: int = 6
     poll_seconds: int = 5
     # Facts are user-scoped; jobs without a requester fall back to this account.
     facts_owner_user_id: str | None = None
@@ -116,6 +120,9 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         max_download_bytes=_int('PSX_MAX_DOWNLOAD_BYTES', 20 * 1024 * 1024),
         max_transport_bytes=_int('PSX_MAX_TRANSPORT_BYTES', 7_000_000),
         max_pages=_int('WORKER_MAX_PAGES', 800),
+        ocr_enabled=os.environ.get('OCR_ENABLED', 'true').lower() not in ('0', 'false', 'no'),
+        ocr_max_pages=_int('OCR_MAX_PAGES', 60),
+        ocr_psm=_int('OCR_PSM', 6),
         poll_seconds=_int('WORKER_POLL_SECONDS', 5),
         facts_owner_user_id=os.environ.get('FACTS_OWNER_USER_ID') or None,
         youtube_handle=os.environ.get('YOUTUBE_HANDLE', '@AbdulRehmanNajamOfficial'),

@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, memos, psx, reviewer, thesis, valuation, youtube
+from . import documents, memos, ocr, psx, reviewer, thesis, valuation, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -260,6 +260,25 @@ def cmd_review(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_ocr_probe(args: argparse.Namespace, db: Db) -> int:
+    if not ocr.available():
+        print('tesseract is not installed — brew install tesseract')
+        return 1
+
+    rows = db.select('documents', 'symbol, storage_path', id=f'eq.{args.document_id}')
+    if not rows or not rows[0].get('storage_path'):
+        print(f'document {args.document_id} has no stored file')
+        return 1
+
+    body = db.download_object(rows[0]['storage_path'])
+    pages = [args.page] if args.page else range(1, args.pages + 1)
+    for page_no in pages:
+        text = ocr.ocr_page(body, int(page_no) - 1, psm=args.psm)
+        print(f'--- page {page_no} ({len(text)} chars) ---')
+        print(text[: args.chars])
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -331,6 +350,14 @@ def build_parser() -> argparse.ArgumentParser:
     thesis.add_argument('--user-id', default=None)
     thesis.add_argument('--as-of', default=None)
     thesis.set_defaults(func=cmd_thesis)
+
+    probe = sub.add_parser('ocr-probe', help='print OCR text for a document page')
+    probe.add_argument('document_id')
+    probe.add_argument('--page', type=int, default=0)
+    probe.add_argument('--pages', type=int, default=3)
+    probe.add_argument('--psm', type=int, default=6)
+    probe.add_argument('--chars', type=int, default=1200)
+    probe.set_defaults(func=cmd_ocr_probe)
 
     review = sub.add_parser('review', help='run the deterministic review checks')
     review.add_argument('--document', dest='document_id', default=None)
