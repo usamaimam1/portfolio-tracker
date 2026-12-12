@@ -13,6 +13,7 @@ import { PortfolioPage } from './pages/PortfolioPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { ReviewPage } from './pages/ReviewPage'
+import { HoldingDetailPage } from './pages/HoldingDetailPage'
 import { TransactionsPage } from './pages/TransactionsPage'
 import { BrokersPage } from './pages/BrokersPage'
 import { OwnersPage } from './pages/OwnersPage'
@@ -40,6 +41,7 @@ function ProtectedRoutes() {
       <Route element={<Layout />}>
         <Route index element={<DashboardPage />} />
         <Route path="portfolio" element={<PortfolioPage />} />
+        <Route path="portfolio/:symbol" element={<HoldingDetailPage />} />
         <Route path="watchlist" element={<WatchlistPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
         <Route path="dividends" element={<DividendsPage />} />
