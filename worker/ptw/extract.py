@@ -28,7 +28,11 @@ EXTRACTOR_VERSION = 'extract-v1'
 _PREFIX = r'^(?:(?:condensed|interim|consolidated|unconsolidated|separate)\s+)*'
 STATEMENT_HEADINGS = (
     ('BS', re.compile(_PREFIX + r'(?:statement of financial position|balance sheet)\b', re.I)),
-    ('IS', re.compile(_PREFIX + r'statement of profit or loss\b', re.I)),
+    # Some banks drop "statement of": "PROFIT AND LOSS ACCOUNT".
+    (
+        'IS',
+        re.compile(_PREFIX + r'(?:statement of\s+)?profit (?:or|and) loss(?: account)?\b', re.I),
+    ),
     ('CF', re.compile(_PREFIX + r'statement of cash flows\b', re.I)),
 )
 
@@ -81,6 +85,18 @@ IS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ),
         ('operating_profit', r'^operating profit\b'),
         ('finance_cost', r'^(?:finance|financial)\s+(?:cost|costs|charges?)\b'),
+        # Banks and Islamic banks: "Mark-up / return earned", "Profit / return
+        # on deposits ... expensed", "Net profit / return", "Fee and commission
+        # income". None of the trading-company rules above match these.
+        ('markup_earned', r'^(?:profit|mark-?up)\s*/\s*return.*\bearned\b'),
+        ('markup_earned', r'^mark-?up\s*/\s*return\s+earned\b'),
+        ('markup_expensed', r'^(?:profit|mark-?up)\s*/\s*return.*\bexpensed\b'),
+        ('markup_expensed', r'^mark-?up\s*/\s*return\s+expensed\b'),
+        ('net_markup_income', r'^net (?:profit|mark-?up)\s*/\s*return\b'),
+        ('fee_income', r'^fee[s]?\s*(?:,|and)\s*(?:commission|brokerage)\b'),
+        ('fee_income', r'^fee and commission income\b'),
+        ('dividend_income', r'^dividend income\b'),
+        ('operating_expenses', r'^operating expenses\b'),
         ('other_income', r'^other income\b'),
         ('other_expenses', r'^other (operating )?expenses?\b'),
         ('other_losses', r'^other losses?\b'),
@@ -414,6 +430,7 @@ TOLERANCE_RATIO = 1e-6
 # the very next line as a positive number. When the plain sum misses, retry with
 # every expense treated as a deduction before calling the check a failure.
 EXPENSE_ITEMS = {
+    'markup_expensed',
     'cost_of_sales',
     'distribution_cost',
     'admin_cost',
@@ -457,6 +474,12 @@ SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
         [('profit_before_tax', True), ('taxation', True)],
         'profit_after_tax',
         'profit before tax less taxation = profit for the year',
+    ),
+    (
+        'net_markup_identity',
+        [('markup_earned', True), ('markup_expensed', True)],
+        'net_markup_income',
+        'mark-up/return earned less expensed = net mark-up/return income',
     ),
     (
         'balance_sheet_identity',
