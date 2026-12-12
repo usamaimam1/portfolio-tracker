@@ -30,6 +30,27 @@ def test_short_values_are_not_tested():
     assert reviewer.value_on_page(51.69, 'EPS 51.69 45.49') is None
 
 
+def test_only_an_explicit_unit_marker_counts_as_evidence():
+    assert reviewer.explicit_page_unit('Rupees in thousand\nRevenue 1,000') == 'PKR_000'
+    assert reviewer.explicit_page_unit('Amounts in millions') == 'PKR_M'
+    assert reviewer.explicit_page_unit('Trade and other payables 194,053,067') is None
+
+
+def test_continuation_page_without_a_marker_is_not_a_unit_error():
+    findings = reviewer.fact_findings(
+        {
+            'value': 194053067.0,
+            'unit': 'PKR_000',
+            'page_no': 309,
+            'line_item': 'trade_and_other_payables',
+        },
+        'Trade and other payables 194,053,067 186,051,998',
+        None,
+        {'trade_and_other_payables'},
+    )
+    assert not any(finding['rule'] == 'unit_matches_page' for finding in findings)
+
+
 def test_covered_items_includes_identity_targets():
     covered = reviewer.covered_items()
     assert {'gross_profit', 'profit_after_tax', 'total_assets'} <= covered

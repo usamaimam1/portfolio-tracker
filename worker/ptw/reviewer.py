@@ -31,7 +31,9 @@ DUPLICATE_SIMILARITY = 0.8
 
 UNIT_MARKERS = (
     ('PKR_000', re.compile(r"(?:rs\.?|rupees)\s*[‘’'`]?\s*000", re.I)),
+    ('PKR_000', re.compile(r'\b(?:rupees|amounts?)\s+in\s+thousands?\b', re.I)),
     ('PKR_M', re.compile(r'\b(?:rs\.?|rupees)\s*(?:m|mn|million)\b', re.I)),
+    ('PKR_M', re.compile(r'\b(?:rupees|amounts?)\s+in\s+millions?\b', re.I)),
 )
 
 NAME_STOPWORDS = {'limited', 'company', 'corporation', 'industries', 'pakistan', 'the'}
@@ -48,10 +50,20 @@ def digits_only(text: str) -> str:
 
 
 def page_unit(text: str) -> str:
+    return explicit_page_unit(text) or 'PKR'
+
+
+def explicit_page_unit(text: str) -> str | None:
+    """The unit a page states, or None when it says nothing.
+
+    Continuation pages rarely repeat "Rupees in thousands", so only an explicit
+    marker is evidence — otherwise every thousand-denominated fact on a second
+    page looks like a unit error.
+    """
     for unit, pattern in UNIT_MARKERS:
         if pattern.search(text or ''):
             return unit
-    return 'PKR'
+    return None
 
 
 def covered_items() -> set[str]:
@@ -225,12 +237,12 @@ def fact_findings(
             findings.append({'rule': 'value_on_page', 'level': 'ok',
                              'message': 'value appears on the cited page'})
 
-        expected = page_unit(page_text)
-        if fact.get('unit') != 'PKR' and expected != fact.get('unit'):
+        declared = explicit_page_unit(page_text)
+        if declared and declared != fact.get('unit'):
             findings.append({
                 'rule': 'unit_matches_page',
                 'level': 'suspect',
-                'message': f"stored as {fact.get('unit')} but the page is in {expected}",
+                'message': f"stored as {fact.get('unit')} but the page states {declared}",
             })
 
     if conflict:

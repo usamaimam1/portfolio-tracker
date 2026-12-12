@@ -34,7 +34,9 @@ STATEMENT_HEADINGS = (
 
 UNIT_PATTERNS = (
     ('PKR_000', re.compile(r"(?:rs\.?|rupees)\s*[‘’'`]?\s*000", re.I)),
+    ('PKR_000', re.compile(r'\b(?:rupees|amounts?)\s+in\s+thousands?\b', re.I)),
     ('PKR_M', re.compile(r'\b(?:rs\.?|rupees)\s*(?:m|mn|million)\b', re.I)),
+    ('PKR_M', re.compile(r'\b(?:rupees|amounts?)\s+in\s+millions?\b', re.I)),
 )
 
 PERIOD_ENDED = re.compile(
