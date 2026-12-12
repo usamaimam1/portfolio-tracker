@@ -15,10 +15,12 @@ import { HoldingIcon } from '../components/EntityIcon'
 import { HoldingClosingPriceChart } from '../components/HoldingClosingPriceChart'
 import { HoldingDetailDrawer } from '../components/HoldingDetailDrawer'
 import { HoldingDividendsPanel } from '../components/HoldingDividendsPanel'
+import { HoldingResearchPanel } from '../components/HoldingResearchPanel'
 import { ShariahBadge } from '../components/ShariahBadge'
 import { TradeFlowChart } from '../components/TradeFlowChart'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { formatPct, formatPkr, formatPrice, formatQty, normalizeSymbol } from '../lib/portfolio'
+import { fetchHoldingResearch, type HoldingResearch } from '../lib/research-api'
 import { supabase } from '../lib/supabase'
 
 function Stat({
@@ -68,6 +70,7 @@ export function HoldingDetailPage() {
   const sector = holdingSectors.find((row) => row.symbol === symbol)?.sector ?? null
 
   const [companyName, setCompanyName] = useState<string | null>(null)
+  const [research, setResearch] = useState<HoldingResearch | null>(null)
   const [editing, setEditing] = useState(false)
 
   useEffect(() => {
@@ -80,6 +83,21 @@ export function HoldingDetailPage() {
       .maybeSingle()
       .then(({ data }) => {
         if (active) setCompanyName((data?.name as string | undefined) ?? null)
+      })
+    return () => {
+      active = false
+    }
+  }, [symbol])
+
+  useEffect(() => {
+    if (!symbol) return
+    let active = true
+    fetchHoldingResearch(symbol, null)
+      .then((data) => {
+        if (active) setResearch(data)
+      })
+      .catch(() => {
+        if (active) setResearch(null)
       })
     return () => {
       active = false
@@ -201,6 +219,8 @@ export function HoldingDetailPage() {
             <TradeFlowChart symbol={holding.symbol} transactions={symbolTransactions} />
           </CardContent>
         </Card>
+
+        {research && <HoldingResearchPanel research={{ ...research, price: holding.currentPrice }} />}
 
         <Card variant="outlined">
           <CardContent>
