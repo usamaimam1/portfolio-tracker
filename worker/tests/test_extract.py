@@ -168,12 +168,14 @@ def test_every_identity_passes_on_the_real_statements():
         'final_tax_identity',
         'net_profit_identity',
         'net_markup_identity',
+        'bank_balance_identity',
         'balance_sheet_identity',
         'equity_composition',
     ]
     statuses = {check['check_name']: check['status'] for check in checks}
-    # A trading company has no mark-up income, so that identity is skipped.
+    # A trading company has no mark-up income and no net-assets subtotal.
     assert statuses.pop('net_markup_identity') == 'skipped'
+    assert statuses.pop('bank_balance_identity') == 'skipped'
     assert set(statuses.values()) == {'pass'}, checks
 
 
@@ -185,6 +187,18 @@ def test_bank_markup_identity():
     }
     checks = {check['check_name']: check for check in extract.run_checks(values)}
     assert checks['net_markup_identity']['status'] == 'pass'
+
+
+def test_bank_balance_identity():
+    values = {
+        'total_assets': 4_788_399_587.0,
+        'total_liabilities': 4_452_816_062.0,
+        'net_assets': 335_583_525.0,
+    }
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+    assert checks['bank_balance_identity']['status'] == 'pass'
+    # The trading-company identity has no equity total to compare against.
+    assert checks['balance_sheet_identity']['status'] == 'skipped'
 
 
 def test_bank_labels_map_to_canonical_items():

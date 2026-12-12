@@ -117,6 +117,8 @@ BS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (key, re.compile(pattern, re.I))
     for key, pattern in (
         ('total_equity_and_liabilities', r'^total equity and liabilities\b'),
+        # Banks show a net-assets subtotal instead of an equity-and-liabilities total.
+        ('net_assets', r'^net assets\b'),
         ('total_assets', r'^total assets\b'),
         ('total_liabilities', r'^total liabilities\b'),
         ('share_capital', r'^share capital\b'),
@@ -494,6 +496,12 @@ SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
         [('markup_earned', True), ('markup_expensed', True)],
         'net_markup_income',
         'mark-up/return earned less expensed = net mark-up/return income',
+    ),
+    (
+        'bank_balance_identity',
+        [('total_liabilities', True), ('net_assets', True)],
+        'total_assets',
+        'total liabilities plus net assets = total assets',
     ),
     (
         'balance_sheet_identity',
