@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, memos, psx, thesis, valuation, youtube
+from . import documents, memos, psx, reviewer, thesis, valuation, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -203,6 +203,44 @@ def cmd_thesis(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_review(args: argparse.Namespace, db: Db) -> int:
+    owner = documents.resolve_owner(db, args.settings, {'requestedBy': args.user_id})
+    targets: list[str] = []
+
+    if args.document_id:
+        targets = [args.document_id]
+    elif args.symbol:
+        symbol = args.symbol.upper()
+        rows = db.select('documents', 'id', symbol=f'eq.{symbol}')
+        targets = [str(row['id']) for row in rows]
+        # A company's claims live on transcripts, which have no symbol of their
+        # own, so pull in the documents those claims came from too.
+        claim_docs = db.select(
+            'claims', 'source_document_id', company_symbol=f'eq.{symbol}'
+        )
+        for row in claim_docs:
+            if str(row['source_document_id']) not in targets:
+                targets.append(str(row['source_document_id']))
+        if not targets:
+            print(f'no documents or claims for {symbol}')
+            return 1
+    elif args.all:
+        targets = [str(row['id']) for row in db.select('documents', 'id')]
+        if not targets:
+            print('no documents to review')
+            return 1
+
+    if not targets and not args.dividends:
+        print('pass --document <id>, --symbol <SYM>, --all, or --dividends')
+        return 1
+
+    for document_id in targets:
+        print(reviewer.review_document(db, owner, document_id))
+    if args.dividends or not targets:
+        print(reviewer.review_dividends(db, owner))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -270,6 +308,14 @@ def build_parser() -> argparse.ArgumentParser:
     thesis.add_argument('--user-id', default=None)
     thesis.add_argument('--as-of', default=None)
     thesis.set_defaults(func=cmd_thesis)
+
+    review = sub.add_parser('review', help='run the deterministic review checks')
+    review.add_argument('--document', dest='document_id', default=None)
+    review.add_argument('--symbol', default=None)
+    review.add_argument('--all', action='store_true')
+    review.add_argument('--dividends', action='store_true')
+    review.add_argument('--user-id', default=None)
+    review.set_defaults(func=cmd_review)
 
     claims = sub.add_parser('claims', help='extract claims from one transcript document')
     claims.add_argument('document_id')

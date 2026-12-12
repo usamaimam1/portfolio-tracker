@@ -193,6 +193,35 @@ quoted as a magnitude) is listed in `validation.unknown_numbers` and the thesis 
 stored as `needs_review`. The prompt also forbids implied arithmetic: it may state
 revenue and cost, but not a margin it computed itself.
 
+## Review checks
+
+`ptw review` runs rule-based checks over what the extractor produced and stores
+one suggestion per item in `review_suggestions`. No model is involved: every
+rule is arithmetic or a string comparison against the source the item claims to
+come from, so a verdict can be explained and re-run for free.
+
+| item | rule | catches |
+|---|---|---|
+| fact | `value_on_page` | a number attributed to a page that does not print it |
+| fact | `unit_matches_page` | PKR stored for a page printed in `Rs ‘000` or `Rs M` |
+| fact | `cross_document_conflict` | two filings disagree on the same period and line item |
+| fact | `covered_by_identity` | an item no accounting identity constrains (info only) |
+| claim | `quote_located` | the quote was never found in the transcript |
+| claim | `ticker_mentioned` | a claim attributed to a ticker the transcript never names |
+| claim | `ticker_unverifiable` | non-Latin transcript, so the ticker cannot be checked (info) |
+| claim | `duplicate_claim` | near-identical wording to an earlier claim |
+| thesis | `numbers_from_input` | the note quotes a number that was not in its input |
+| dividend | gross/net, dates, unknown symbol, missing event id | bookkeeping errors |
+
+```bash
+python -m ptw review --symbol FFC     # FFC's documents plus the transcripts its claims came from
+python -m ptw review --all            # every document
+python -m ptw review --dividends      # the dividend ledger
+```
+
+A verdict never accepts anything. `suspect` only moves an item to the top of the
+queue and says why; a human still signs off.
+
 ## Behaviour that matters
 
 **Downloads stop on an idle gap.** PSX sends the body and then parks the chunked

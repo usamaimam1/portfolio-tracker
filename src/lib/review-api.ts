@@ -5,6 +5,7 @@ import type {
   ReviewClaim,
   ReviewFact,
   ReviewQueue,
+  ReviewSuggestion,
   ReviewThesis,
   Verification,
 } from './review-model'
@@ -15,14 +16,16 @@ export type {
   ReviewCheck,
   ReviewClaim,
   ReviewFact,
+  SuggestionIndex,
   ReviewQueue,
+  ReviewSuggestion,
   ReviewThesis,
   Verification,
 } from './review-model'
-export { groupByCompany, youtubeTimestamp } from './review-model'
+export { groupByCompany, suggestionKey, verdictRank, youtubeTimestamp } from './review-model'
 
 export async function fetchReviewQueue(): Promise<ReviewQueue> {
-  const [facts, claims, theses, checks] = await Promise.all([
+  const [facts, claims, theses, checks, suggestions] = await Promise.all([
     supabase
       .from('facts')
       .select(
@@ -49,10 +52,14 @@ export async function fetchReviewQueue(): Promise<ReviewQueue> {
       .select('id, document_id, check_name, status, detail, expected, actual, difference')
       .eq('status', 'fail')
       .limit(200),
+    supabase
+      .from('review_suggestions')
+      .select('item_type, item_id, verdict, findings, checked_at')
+      .limit(2000),
   ])
 
   const failure =
-    facts.error ?? claims.error ?? theses.error ?? checks.error
+    facts.error ?? claims.error ?? theses.error ?? checks.error ?? suggestions.error
   if (failure) throw new Error(failure.message)
 
   const documentIds = new Set<string>([
@@ -71,12 +78,18 @@ export async function fetchReviewQueue(): Promise<ReviewQueue> {
     for (const row of data ?? []) documents[row.id as string] = row as DocumentRef
   }
 
+  const suggestionIndex: Record<string, ReviewSuggestion> = {}
+  for (const row of (suggestions.data ?? []) as ReviewSuggestion[]) {
+    suggestionIndex[`${row.item_type}:${row.item_id}`] = row
+  }
+
   return {
     facts: (facts.data ?? []) as ReviewFact[],
     claims: (claims.data ?? []) as ReviewClaim[],
     theses: (theses.data ?? []) as ReviewThesis[],
     checks: (checks.data ?? []) as ReviewCheck[],
     documents,
+    suggestions: suggestionIndex,
   }
 }
 

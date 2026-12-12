@@ -55,12 +55,29 @@ export type DocumentRef = {
   doc_kind: string | null
 }
 
+export type SuggestionFinding = {
+  rule: string
+  level: 'ok' | 'info' | 'suspect'
+  message: string
+}
+
+export type ReviewSuggestion = {
+  item_type: 'fact' | 'claim' | 'thesis' | 'dividend'
+  item_id: string
+  verdict: 'ok' | 'suspect' | 'duplicate' | 'unrelated'
+  findings: SuggestionFinding[]
+  checked_at: string
+}
+
+export type SuggestionIndex = Record<string, ReviewSuggestion>
+
 export type ReviewQueue = {
   facts: ReviewFact[]
   claims: ReviewClaim[]
   theses: ReviewThesis[]
   checks: ReviewCheck[]
   documents: Record<string, DocumentRef>
+  suggestions: SuggestionIndex
 }
 
 export type CompanyReview = {
@@ -83,6 +100,29 @@ function symbolOf(symbol: string | null | undefined): string {
  *
  * Kept pure so the screen's ordering rules can be tested without a database.
  */
+export function suggestionKey(itemType: string, itemId: string): string {
+  return `${itemType}:${itemId}`
+}
+
+/** Suspect and duplicate items first; unchecked items sit between them and clean ones. */
+export function verdictRank(suggestion: ReviewSuggestion | undefined): number {
+  if (!suggestion) return 1
+  return suggestion.verdict === 'suspect' || suggestion.verdict === 'duplicate' ? 0 : 2
+}
+
+function sortByVerdict<T>(
+  items: T[],
+  itemType: string,
+  idOf: (item: T) => string,
+  suggestions: SuggestionIndex,
+): T[] {
+  return [...items].sort(
+    (left, right) =>
+      verdictRank(suggestions[suggestionKey(itemType, idOf(left))]) -
+      verdictRank(suggestions[suggestionKey(itemType, idOf(right))]),
+  )
+}
+
 export function groupByCompany(queue: ReviewQueue): CompanyReview[] {
   const groups = new Map<string, CompanyReview>()
 
@@ -96,9 +136,16 @@ export function groupByCompany(queue: ReviewQueue): CompanyReview[] {
     return group
   }
 
-  for (const fact of queue.facts) bucket(fact.company_symbol).facts.push(fact)
-  for (const claim of queue.claims) bucket(claim.company_symbol).claims.push(claim)
-  for (const thesis of queue.theses) bucket(thesis.company_symbol).theses.push(thesis)
+  const suggestions = queue.suggestions ?? {}
+  for (const fact of sortByVerdict(queue.facts, 'fact', (row) => row.id, suggestions)) {
+    bucket(fact.company_symbol).facts.push(fact)
+  }
+  for (const claim of sortByVerdict(queue.claims, 'claim', (row) => row.id, suggestions)) {
+    bucket(claim.company_symbol).claims.push(claim)
+  }
+  for (const thesis of sortByVerdict(queue.theses, 'thesis', (row) => row.id, suggestions)) {
+    bucket(thesis.company_symbol).theses.push(thesis)
+  }
   for (const check of queue.checks) bucket(queue.documents[check.document_id]?.symbol).checks.push(check)
 
   for (const group of groups.values()) {

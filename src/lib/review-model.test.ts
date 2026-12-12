@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { groupByCompany, youtubeTimestamp, type ReviewQueue } from './review-model'
 
 function queue(partial: Partial<ReviewQueue> = {}): ReviewQueue {
-  return { facts: [], claims: [], theses: [], checks: [], documents: {}, ...partial }
+  return { facts: [], claims: [], theses: [], checks: [], documents: {}, suggestions: {}, ...partial }
 }
 
 const fact = (id: string, symbol: string | null) =>
@@ -80,6 +80,39 @@ describe('groupByCompany', () => {
 
   it('returns nothing for an empty queue', () => {
     expect(groupByCompany(queue())).toEqual([])
+  })
+})
+
+describe('ordering by check verdict', () => {
+  const suggestion = (id: string, verdict: 'ok' | 'suspect' | 'duplicate') => ({
+    item_type: 'fact' as const,
+    item_id: id,
+    verdict,
+    findings: [],
+    checked_at: '2026-12-12T00:00:00Z',
+  })
+
+  it('floats suspect facts above unchecked ones', () => {
+    const groups = groupByCompany(
+      queue({
+        facts: [fact('f1', 'FFC'), fact('f2', 'FFC'), fact('f3', 'FFC')],
+        suggestions: { 'fact:f3': suggestion('f3', 'suspect') },
+      }),
+    )
+    expect(groups[0].facts.map((row) => row.id)).toEqual(['f3', 'f1', 'f2'])
+  })
+
+  it('treats duplicates like suspects and checked items last', () => {
+    const groups = groupByCompany(
+      queue({
+        facts: [fact('f1', 'FFC'), fact('f2', 'FFC'), fact('f3', 'FFC')],
+        suggestions: {
+          'fact:f1': suggestion('f1', 'ok'),
+          'fact:f3': suggestion('f3', 'duplicate'),
+        },
+      }),
+    )
+    expect(groups[0].facts.map((row) => row.id)).toEqual(['f3', 'f2', 'f1'])
   })
 })
 
