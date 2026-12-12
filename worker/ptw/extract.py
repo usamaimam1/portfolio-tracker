@@ -146,7 +146,21 @@ BS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ('deposits_and_prepayments', r'^deposits and prepayments\b'),
         ('other_receivables', r'^other receivables\b'),
         ('short_term_investments', r'^short term investments?\b'),
+        # Trading companies
         ('cash_and_bank', r'^cash and (bank balances|equivalents)\b'),
+        # Banks: treasury balances, lendings, deposits, bills
+        ('cash_and_bank', r'^cash and balances? with (treasury )?banks\b'),
+        ('balances_with_banks', r'^balances with other banks\b'),
+        ('lendings_to_fi', r'^lendings to financial institutions\b'),
+        ('due_from_fi', r'^due from financial institutions\b'),
+        ('due_to_fi', r'^due to financial institutions\b'),
+        ('investments', r'^investments\b'),
+        ('financing_assets', r'^(?:islamic )?financing and related assets\b'),
+        ('advances', r'^advances,?\s*(?:deposits|to|net)'),
+        ('bills_payable', r'^bills payable\b'),
+        ('deposits', r'^deposits and other accounts\b'),
+        ('borrowings', r'^borrowings\b'),
+        ('other_assets', r'^other assets\b'),
     )
 )
 
