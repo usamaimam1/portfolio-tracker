@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link as RouterLink } from 'react-router-dom'
 import {
+  Alert,
   Box,
+  Button,
   Card,
   CardContent,
   Checkbox,
@@ -22,6 +24,7 @@ import {
 } from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { useTableSort } from '../hooks/useTableSort'
+import { plannerExplain } from '../lib/ai-api'
 import { indexLabel } from '../lib/index-labels'
 import { getPlannerConstraints } from '../lib/portfolio-settings'
 import { formatPct, formatPrice, formatPkr, formatQty } from '../lib/portfolio'
@@ -44,6 +47,9 @@ export function PlannerPage() {
   const [includeWatchlist, setIncludeWatchlist] = useState(false)
   const [brokerId, setBrokerId] = useState('')
   const [ownerId, setOwnerId] = useState('')
+  const [aiExplanation, setAiExplanation] = useState<string | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
   const buyPlan = suggestInvest(investAmount, includeCustomHoldings, includeWatchlist)
   const buySort = useTableSort<BuySortKey>('cost', 'desc')
   const constraints = getPlannerConstraints(portfolioSettings)
@@ -274,6 +280,38 @@ export function PlannerPage() {
                   ))}
                 </TableBody>
               </Table>
+
+              <Box sx={{ mt: 2 }}>
+                <Button
+                  variant="outlined"
+                  disabled={aiLoading}
+                  onClick={() => {
+                    setAiLoading(true)
+                    setAiError(null)
+                    void plannerExplain(buyPlan)
+                      .then((res) => setAiExplanation(res.explanation))
+                      .catch((e) =>
+                        setAiError(e instanceof Error ? e.message : 'AI explain failed'),
+                      )
+                      .finally(() => setAiLoading(false))
+                  }}
+                >
+                  {aiLoading ? 'Explaining…' : 'Explain plan with AI'}
+                </Button>
+                {aiError && (
+                  <Alert severity="error" sx={{ mt: 1 }}>
+                    {aiError}
+                  </Alert>
+                )}
+                {aiExplanation && (
+                  <Typography
+                    variant="body2"
+                    sx={{ mt: 1.5, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}
+                  >
+                    {aiExplanation}
+                  </Typography>
+                )}
+              </Box>
             </Box>
           )}
         </CardContent>

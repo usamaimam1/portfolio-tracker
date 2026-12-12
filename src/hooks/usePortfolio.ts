@@ -9,6 +9,10 @@ import {
   type CsvImportPayload,
 } from '../lib/csv-import'
 import {
+  dividendDedupeKey,
+  parseDividendCsv,
+} from '../lib/dividend-csv'
+import {
   computeTopNIndexMetrics,
   DEFAULT_PORTFOLIO_SETTINGS,
   getPlannerConstraints,
@@ -341,7 +345,17 @@ export function usePortfolio(userId: string | undefined) {
     setHoldingAllocations((allocationsRes.data as HoldingAllocation[]) ?? [])
     setHoldingSectors((sectorsRes.data as HoldingSector[]) ?? [])
     setWatchlist((watchlistRes.data as WatchlistItem[]) ?? [])
-    setDividends((dividendsRes.data as Dividend[]) ?? [])
+    setDividends(
+      ((dividendsRes.data as Dividend[]) ?? []).map((row) => ({
+        ...row,
+        event_id: row.event_id ?? null,
+        security_name: row.security_name ?? null,
+        financial_year: row.financial_year ?? null,
+        gross_amount: row.gross_amount != null ? Number(row.gross_amount) : null,
+        status: row.status ?? null,
+        amount: Number(row.amount),
+      })),
+    )
     await loadBenchmark(benchmark)
     setLoading(false)
   }, [userId, benchmark, loadBenchmark])
@@ -648,6 +662,11 @@ export function usePortfolio(userId: string | undefined) {
       ...input,
       user_id: userId,
       symbol: normalizeSymbol(input.symbol),
+      event_id: input.event_id?.trim() || null,
+      security_name: input.security_name?.trim() || null,
+      financial_year: input.financial_year?.trim() || null,
+      gross_amount: input.gross_amount ?? null,
+      status: input.status?.trim() || null,
     })
     if (!insertError) await refresh()
     return { error: insertError?.message ?? null }
@@ -661,6 +680,7 @@ export function usePortfolio(userId: string | undefined) {
     const payload = {
       ...patch,
       ...(patch.symbol ? { symbol: normalizeSymbol(patch.symbol) } : {}),
+      ...(patch.event_id !== undefined ? { event_id: patch.event_id?.trim() || null } : {}),
     }
     const { error: updateError } = await supabase
       .from('dividends')
@@ -675,6 +695,92 @@ export function usePortfolio(userId: string | undefined) {
     const { error: deleteError } = await supabase.from('dividends').delete().eq('id', id)
     if (!deleteError) await refresh()
     return { error: deleteError?.message ?? null }
+  }
+
+  const importDividendsCsv = async (fileText: string) => {
+    if (!userId) return { error: 'Not signed in', imported: 0, skipped: 0, parseErrors: 0 }
+
+    const parsed = parseDividendCsv(fileText)
+    if (parsed.rows.length === 0 && parsed.errors.length > 0) {
+      return {
+        error: parsed.errors[0]?.message ?? 'Could not parse dividend CSV.',
+        imported: 0,
+        skipped: 0,
+        parseErrors: parsed.errors.length,
+      }
+    }
+
+    const existingKeys = new Set(dividends.map((row) => dividendDedupeKey(row)))
+    const batchKeys = new Set<string>()
+    const toInsert: Array<{
+      user_id: string
+      symbol: string
+      payment_date: string
+      amount: number
+      gross_amount: number | null
+      event_id: string | null
+      security_name: string | null
+      financial_year: string | null
+      status: string | null
+      dividend_per_share: null
+      shares_eligible: null
+      broker_id: null
+      portfolio_owner_id: null
+      notes: null
+    }> = []
+
+    let skipped = 0
+    for (const row of parsed.rows) {
+      const key = dividendDedupeKey(row)
+      if (existingKeys.has(key) || batchKeys.has(key)) {
+        skipped += 1
+        continue
+      }
+      batchKeys.add(key)
+      toInsert.push({
+        user_id: userId,
+        symbol: row.symbol,
+        payment_date: row.paymentDate,
+        amount: row.netAmount,
+        gross_amount: row.grossAmount,
+        event_id: row.eventId,
+        security_name: row.securityName,
+        financial_year: row.financialYear,
+        status: row.status,
+        dividend_per_share: null,
+        shares_eligible: null,
+        broker_id: null,
+        portfolio_owner_id: null,
+        notes: null,
+      })
+    }
+
+    if (toInsert.length === 0) {
+      return {
+        error: null as string | null,
+        imported: 0,
+        skipped,
+        parseErrors: parsed.errors.length,
+      }
+    }
+
+    const { error: insertError } = await supabase.from('dividends').insert(toInsert)
+    if (insertError) {
+      return {
+        error: insertError.message,
+        imported: 0,
+        skipped,
+        parseErrors: parsed.errors.length,
+      }
+    }
+
+    await refresh()
+    return {
+      error: null as string | null,
+      imported: toInsert.length,
+      skipped,
+      parseErrors: parsed.errors.length,
+    }
   }
 
   const refreshPrices = useCallback(async () => {
@@ -828,6 +934,7 @@ export function usePortfolio(userId: string | undefined) {
     addDividend,
     updateDividend,
     deleteDividend,
+    importDividendsCsv,
     syncIndexes,
     syncListings,
     syncAll,

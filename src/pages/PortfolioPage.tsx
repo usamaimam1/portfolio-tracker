@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Box,
   Card,
   CardContent,
   Chip,
   FormControl,
+  IconButton,
   InputLabel,
   MenuItem,
   Select,
@@ -19,6 +21,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import OpenInNewOutlinedIcon from '@mui/icons-material/OpenInNewOutlined'
 import { BrokerIcon, EntityLabel, HoldingIcon } from '../components/EntityIcon'
 import { HoldingDetailDrawer } from '../components/HoldingDetailDrawer'
 import { usePortfolioContext } from '../context/PortfolioContext'
@@ -68,6 +71,7 @@ export function PortfolioPage() {
   const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('all')
   const [brokerFilter, setBrokerFilter] = useState('all')
   const [selected, setSelected] = useState<Holding | null>(null)
+  const navigate = useNavigate()
   const { sortKey, sortDir, toggle, sort } = useTableSort<HoldingsSortKey>('value', 'desc')
 
   const brokerScopedHoldings = useMemo((): HoldingRow[] => {
@@ -267,6 +271,7 @@ export function PortfolioPage() {
                   {header('Weight', 'weight', 'right')}
                   {header('P&L', 'pnl', 'right')}
                   {header('Day', 'day', 'right')}
+                  <TableCell sx={{ width: 44 }} />
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -294,7 +299,7 @@ export function PortfolioPage() {
                       key={h.symbol}
                       hover
                       selected={selected?.symbol === h.symbol}
-                      onClick={() => setSelected(fullHolding)}
+                      onClick={() => navigate(`/portfolio/${h.symbol}`)}
                       sx={{ cursor: 'pointer' }}
                     >
                       <TableCell>
@@ -415,6 +420,19 @@ export function PortfolioPage() {
                         }}
                       >
                         {h.dayChangePct != null ? formatPct(h.dayChangePct) : '—'}
+                      </TableCell>
+                      <TableCell align="right" sx={{ p: 0.5 }}>
+                        <Tooltip title="Quick view">
+                          <IconButton
+                            size="small"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setSelected(fullHolding)
+                            }}
+                          >
+                            <OpenInNewOutlinedIcon fontSize="inherit" />
+                          </IconButton>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                   )

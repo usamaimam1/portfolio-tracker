@@ -76,6 +76,11 @@ export function HoldingDividendsPanel({ holding }: { holding: Holding }) {
       broker_id: brokerId || null,
       portfolio_owner_id: ownerId || null,
       notes: notes || null,
+      event_id: null,
+      security_name: null,
+      financial_year: null,
+      gross_amount: null,
+      status: null,
     })
     setSaving(false)
     if (saveError) {
@@ -201,7 +206,8 @@ export function HoldingDividendsPanel({ holding }: { holding: Holding }) {
           <TableHead>
             <TableRow>
               <TableCell>Date</TableCell>
-              <TableCell align="right">Amount</TableCell>
+              <TableCell align="right">Net</TableCell>
+              <TableCell align="right">Gross</TableCell>
               <TableCell align="right">Shares</TableCell>
               <TableCell width={40} />
             </TableRow>
@@ -211,6 +217,9 @@ export function HoldingDividendsPanel({ holding }: { holding: Holding }) {
               <TableRow key={row.id}>
                 <TableCell>{row.payment_date}</TableCell>
                 <TableCell align="right">{formatPkr(Number(row.amount))}</TableCell>
+                <TableCell align="right">
+                  {row.gross_amount != null ? formatPkr(Number(row.gross_amount)) : '—'}
+                </TableCell>
                 <TableCell align="right">
                   {row.shares_eligible != null ? formatQty(Number(row.shares_eligible)) : '—'}
                 </TableCell>

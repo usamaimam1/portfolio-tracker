@@ -19,12 +19,38 @@ import type {
   WeightMode,
 } from '../types'
 
-function parseNum(value: number | string): number {
-  return typeof value === 'string' ? parseFloat(value) : value
+/** Fee columns written by the broker-CSV importer (see csv-import.ts). */
+const FEE_COMPONENT_KEYS = [
+  'commission_amount',
+  'cvt_wht',
+  'secp_laga',
+  'psx_laga',
+  'sales_tax',
+  'nccpl',
+  'advance_tax',
+  'cdc_charges',
+] as const
+
+/**
+ * Coerce a Postgres numeric (returned as a string) to a finite number.
+ * Never returns NaN — one malformed row must not poison every downstream total.
+ */
+export function parseNum(value: number | string | null | undefined): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  if (typeof value === 'string') {
+    const parsed = Number.parseFloat(value.replace(/,/g, '').trim())
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  return 0
 }
 
+/** Normalise a ticker: trim first, then strip the ex-dividend marker. */
 export function normalizeSymbol(symbol: string): string {
-  return symbol.replace(/XD$/i, '').trim().toUpperCase()
+  return symbol
+    .trim()
+    .toUpperCase()
+    .replace(/\s*\(?XD\)?$/, '')
+    .trim()
 }
 
 export function isShariahCompliant(
@@ -33,7 +59,7 @@ export function isShariahCompliant(
   shariahSymbols?: Set<string>,
 ): boolean {
   const key = normalizeSymbol(symbol)
-  if (shariahSymbols) return shariahSymbols.has(key)
+  if (shariahSymbols && shariahSymbols.size > 0) return shariahSymbols.has(key)
   return prices.get(key)?.shariah_compliant ?? false
 }
 
@@ -53,30 +79,62 @@ export function buildShariahSymbolSet(symbols: Iterable<string>): Set<string> {
   return new Set([...symbols].map(normalizeSymbol))
 }
 
+/**
+ * Total transaction cost in PKR.
+ *
+ * Broker-CSV rows carry an itemised breakdown, which is the source of truth:
+ * the legacy `fees` column only ever held a subset of it. Manual entries have
+ * no breakdown, so `fees` is used instead.
+ */
 export function userTransactionFees(tx: Transaction): number {
-  return (
-    parseNum(tx.fees ?? 0) ||
-    parseNum(tx.cvt_wht ?? 0) +
-      parseNum(tx.sales_tax ?? 0) +
-      parseNum(tx.cdc_charges ?? 0) +
-      parseNum(tx.advance_tax ?? 0)
-  )
+  const itemised = FEE_COMPONENT_KEYS.reduce((sum, key) => sum + parseNum(tx[key]), 0)
+  return itemised > 0 ? itemised : parseNum(tx.fees)
 }
 
-export function computeHoldings(
-  transactions: Transaction[],
-  prices: Map<string, StockPrice>,
-  shariahSymbols?: Set<string>,
-): Holding[] {
-  const sorted = [...transactions].sort(
-    (a, b) => new Date(a.trade_date).getTime() - new Date(b.trade_date).getTime(),
-  )
+/** A sell larger than the quantity held at that point in time. */
+export interface OversellWarning {
+  symbol: string
+  tradeDate: string
+  requested: number
+  available: number
+}
 
+function parseTime(value: string | null | undefined): number {
+  if (!value) return 0
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+/**
+ * Chronological order with deterministic same-day tie-breaking.
+ * Without intraday timestamps we cannot know the real order, so buys are
+ * applied before sells on the same date; that keeps a same-day round trip
+ * from being reported as an oversell.
+ */
+function compareTransactions(a: Transaction, b: Transaction): number {
+  const byDate = parseTime(a.trade_date) - parseTime(b.trade_date)
+  if (byDate !== 0) return byDate
+  if (a.type !== b.type) return a.type === 'buy' ? -1 : 1
+
+  const byCreated = parseTime(a.created_at) - parseTime(b.created_at)
+  if (byCreated !== 0) return byCreated
+
+  return (a.id ?? '').localeCompare(b.id ?? '')
+}
+
+function replayTransactions(transactions: Transaction[]): {
+  state: Map<string, { qty: number; totalCost: number }>
+  warnings: OversellWarning[]
+} {
+  const sorted = [...transactions].sort(compareTransactions)
   const state = new Map<string, { qty: number; totalCost: number }>()
+  const warnings: OversellWarning[] = []
 
   for (const tx of sorted) {
     const symbol = normalizeSymbol(tx.symbol)
     const qty = parseNum(tx.quantity)
+    if (qty <= 0) continue
+
     const price = parseNum(tx.price_per_share)
     const fees = userTransactionFees(tx)
     const current = state.get(symbol) ?? { qty: 0, totalCost: 0 }
@@ -85,10 +143,19 @@ export function computeHoldings(
       current.totalCost += qty * price + fees
       current.qty += qty
     } else {
-      if (current.qty > 0) {
-        const avgCost = current.totalCost / current.qty
-        current.qty -= qty
-        current.totalCost = current.qty > 0 ? current.qty * avgCost : 0
+      // Never sell more than is held: clamp, and keep the basis exact by
+      // subtracting the sold average cost instead of re-deriving it.
+      const available = current.qty
+      const sold = Math.min(qty, available)
+
+      if (sold < qty) {
+        warnings.push({ symbol, tradeDate: tx.trade_date, requested: qty, available })
+      }
+
+      if (sold > 0) {
+        const avgCost = current.totalCost / available
+        current.qty = available - sold
+        current.totalCost = current.qty > 0 ? current.totalCost - sold * avgCost : 0
       }
     }
 
@@ -98,6 +165,21 @@ export function computeHoldings(
       state.set(symbol, current)
     }
   }
+
+  return { state, warnings }
+}
+
+/** Sells that exceed the shares held at that point, for surfacing in the UI. */
+export function findOversells(transactions: Transaction[]): OversellWarning[] {
+  return replayTransactions(transactions).warnings
+}
+
+export function computeHoldings(
+  transactions: Transaction[],
+  prices: Map<string, StockPrice>,
+  shariahSymbols?: Set<string>,
+): Holding[] {
+  const { state } = replayTransactions(transactions)
 
   const holdings: Holding[] = []
   let totalValue = 0

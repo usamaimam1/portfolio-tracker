@@ -24,9 +24,11 @@ import AutoGraphOutlinedIcon from '@mui/icons-material/AutoGraphOutlined'
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined'
 import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined'
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined'
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { formatPkr } from '../lib/portfolio'
@@ -37,6 +39,7 @@ const nav = [
   { to: '/portfolio', label: 'Holdings', icon: <AccountBalanceWalletOutlinedIcon /> },
   { to: '/watchlist', label: 'Watchlist', icon: <VisibilityOutlinedIcon /> },
   { to: '/transactions', label: 'Transactions', icon: <ReceiptLongOutlinedIcon /> },
+  { to: '/dividends', label: 'Dividends', icon: <PaymentsOutlinedIcon /> },
   { to: '/brokers', label: 'Brokers', icon: <StorefrontOutlinedIcon /> },
   { to: '/owners', label: 'Portfolio owners', icon: <GroupsOutlinedIcon /> },
   { to: '/compare', label: 'Compare', icon: <CompareArrowsOutlinedIcon /> },
@@ -44,6 +47,7 @@ const nav = [
   { to: '/settings', label: 'Settings', icon: <SettingsOutlinedIcon /> },
   { to: '/indexes', label: 'Index data', icon: <SyncOutlinedIcon /> },
   { to: '/reports', label: 'Reports', icon: <AssessmentOutlinedIcon /> },
+  { to: '/review', label: 'Review queue', icon: <FactCheckOutlinedIcon /> },
 ]
 
 export function Layout() {

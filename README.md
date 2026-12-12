@@ -65,7 +65,31 @@ The sync endpoint is `POST /api/sync-indexes` (rewritten to the Netlify function
 
 ### Database migrations
 
-Run all files in `supabase/migrations/` through `009_daily_reports.sql` (006–009 are new).
+Run every file in `supabase/migrations/` in filename order.
+
+### Research pipeline (optional)
+
+Registers PSX filings, downloads them into the `filings` storage bucket, extracts
+page text, turns the statements into facts that have been checked against
+accounting identities, turns stock-market videos into claims with verified quotes,
+and values a company with a written thesis built only from those numbers.
+
+```bash
+cd worker
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env.local      # SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
+
+python -m ptw discover FFC
+python -m ptw backfill FFC --limit 4
+python -m ptw run --concurrency 4
+```
+
+Netlify functions handle registration and single-document fetches
+(`fetch-documents`, `fetch-document-background`). Bulk downloading and parsing
+run in the worker: PSX serves documents at ~10-20 KB/s, so a 3 MB statement takes
+about six minutes — longer than any Netlify invocation allows. See
+[`worker/README.md`](worker/README.md).
 
 ## Features
 
@@ -93,3 +117,4 @@ Run all files in `supabase/migrations/` through `009_daily_reports.sql` (006–0
 | `/settings` | Top N + custom bucket rules |
 | `/indexes` | Sync PSX data |
 | `/reports` | Downloadable reports + snapshot history |
+| `/review` | Accept or reject extracted facts, video claims and draft theses |

@@ -55,13 +55,22 @@ export function HoldingClosingPriceChart({
   const [fromDate, setFromDate] = useState(daysAgo(30))
   const [toDate, setToDate] = useState(today)
   const [prices, setPrices] = useState<PricePoint[]>([])
+  const [fellBack, setFellBack] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
+    /* eslint-disable react-hooks/set-state-in-effect -- reset while re-fetching on range change */
     setLoading(true)
     setError(null)
+    /* eslint-enable react-hooks/set-state-in-effect */
+
+    const toPoints = (rows: { price_date: string; close_price: number | string }[]) =>
+      rows.map((row) => ({
+        price_date: row.price_date,
+        close_price: Number(row.close_price),
+      }))
 
     supabase
       .from('stock_price_history')
@@ -70,31 +79,52 @@ export function HoldingClosingPriceChart({
       .gte('price_date', fromDate)
       .lte('price_date', toDate)
       .order('price_date')
-      .then(({ data, error: queryError }) => {
+      .then(async ({ data, error: queryError }) => {
         if (!active) return
         if (queryError) {
           setError(queryError.message)
           setPrices([])
-        } else {
-          setPrices(
-            (data ?? []).map((row) => ({
-              price_date: row.price_date,
-              close_price: Number(row.close_price),
-            })),
-          )
+          setLoading(false)
+          return
         }
+
+        let rows = data ?? []
+        let usedFallback = false
+        // History is recorded during market syncs, so a short range can be empty
+        // even when the symbol has months of closes. Show them rather than a
+        // "not enough data" message.
+        if (rows.length < 2 && preset !== 'custom') {
+          const wide = await supabase
+            .from('stock_price_history')
+            .select('price_date, close_price')
+            .eq('symbol', normalizeSymbol(symbol))
+            .order('price_date')
+          if (!active) return
+          if (!wide.error && (wide.data?.length ?? 0) >= 2) {
+            rows = wide.data ?? []
+            usedFallback = true
+          }
+        }
+
+        setFellBack(usedFallback)
+        setPrices(toPoints(rows))
         setLoading(false)
       })
 
     return () => {
       active = false
     }
-  }, [symbol, fromDate, toDate])
+  }, [symbol, fromDate, toDate, preset])
+
+  // When the selected range had no closes we plot everything recorded, so the
+  // axis has to follow the data or the points collapse against one edge.
+  const plotFrom = fellBack && prices.length ? prices[0].price_date : fromDate
+  const plotTo = fellBack && prices.length ? prices[prices.length - 1].price_date : toDate
 
   const buys = useMemo(() => {
     const grouped = new Map<string, { quantity: number; value: number }>()
     for (const tx of transactions) {
-      if (tx.type !== 'buy' || tx.trade_date < fromDate || tx.trade_date > toDate) continue
+      if (tx.type !== 'buy' || tx.trade_date < plotFrom || tx.trade_date > plotTo) continue
       const current = grouped.get(tx.trade_date) ?? { quantity: 0, value: 0 }
       current.quantity += Number(tx.quantity)
       current.value += Number(tx.quantity) * Number(tx.price_per_share)
@@ -107,7 +137,7 @@ export function HoldingClosingPriceChart({
         price: row.value / row.quantity,
       }))
       .sort((a, b) => a.date.localeCompare(b.date))
-  }, [transactions, fromDate, toDate])
+  }, [transactions, plotFrom, plotTo])
 
   const applyPreset = (value: RangePreset) => {
     setPreset(value)
@@ -122,8 +152,8 @@ export function HoldingClosingPriceChart({
   const pad = { top: 28, right: 18, bottom: 32, left: 58 }
   const innerW = width - pad.left - pad.right
   const innerH = height - pad.top - pad.bottom
-  const fromTime = new Date(`${fromDate}T00:00:00`).getTime()
-  const toTime = new Date(`${toDate}T00:00:00`).getTime()
+  const fromTime = new Date(`${plotFrom}T00:00:00`).getTime()
+  const toTime = new Date(`${plotTo}T00:00:00`).getTime()
   const span = Math.max(toTime - fromTime, 1)
   const values = [...prices.map((row) => row.close_price), ...buys.map((row) => row.price)]
   const rawMin = values.length ? Math.min(...values) : 0
@@ -221,11 +251,17 @@ export function HoldingClosingPriceChart({
         </Alert>
       ) : prices.length < 2 ? (
         <Alert severity="info">
-          Not enough closing-price history for this range. Daily points are recorded during market
-          syncs.
+          No closing prices have been recorded for this symbol yet. Daily points are captured during
+          market syncs.
         </Alert>
       ) : (
         <>
+          {fellBack && (
+            <Alert severity="info" sx={{ mb: 1 }}>
+              No closes in the selected range — showing all recorded history ({prices[0].price_date}{' '}
+              to {prices[prices.length - 1].price_date}).
+            </Alert>
+          )}
           <Box
             component="svg"
             viewBox={`0 0 ${width} ${height}`}

@@ -29,6 +29,7 @@ import { EntityLabel, HoldingIcon } from './EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { HoldingAllocationEditor } from './HoldingAllocationEditor'
 import { HoldingClosingPriceChart } from './HoldingClosingPriceChart'
+import { HoldingAiPanel } from './HoldingAiPanel'
 import { HoldingDividendsPanel } from './HoldingDividendsPanel'
 import { HoldingSectorEditor } from './HoldingSectorEditor'
 import { PurchaseTrajectoryChart } from './PurchaseTrajectoryChart'
@@ -42,7 +43,7 @@ interface Props {
   onClose: () => void
 }
 
-type DrawerTab = 'general' | 'allocations' | 'transactions' | 'dividends'
+type DrawerTab = 'general' | 'allocations' | 'transactions' | 'dividends' | 'ai'
 
 function TabPanel({
   value,
@@ -297,6 +298,7 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
         <Tab label="Allocations" value="allocations" sx={{ minHeight: 44, textTransform: 'none' }} />
         <Tab label="Transactions" value="transactions" sx={{ minHeight: 44, textTransform: 'none' }} />
         <Tab label="Dividends" value="dividends" sx={{ minHeight: 44, textTransform: 'none' }} />
+        <Tab label="AI" value="ai" sx={{ minHeight: 44, textTransform: 'none' }} />
       </Tabs>
 
       <Box sx={{ p: 2.5, pt: 0, overflow: 'auto', flex: 1 }}>
@@ -737,6 +739,10 @@ export function HoldingDetailDrawer({ holding, open, onClose }: Props) {
 
             <TabPanel value="dividends" active={tab}>
               <HoldingDividendsPanel holding={holding} />
+            </TabPanel>
+
+            <TabPanel value="ai" active={tab}>
+              <HoldingAiPanel symbol={holding.symbol} />
             </TabPanel>
           </>
         )}
