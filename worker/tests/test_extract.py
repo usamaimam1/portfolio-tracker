@@ -167,10 +167,50 @@ def test_every_identity_passes_on_the_real_statements():
         'operating_profit_identity',
         'final_tax_identity',
         'net_profit_identity',
+        'net_markup_identity',
         'balance_sheet_identity',
         'equity_composition',
     ]
-    assert all(check['status'] == 'pass' for check in checks), checks
+    statuses = {check['check_name']: check['status'] for check in checks}
+    # A trading company has no mark-up income, so that identity is skipped.
+    assert statuses.pop('net_markup_identity') == 'skipped'
+    assert set(statuses.values()) == {'pass'}, checks
+
+
+def test_bank_markup_identity():
+    values = {
+        'markup_earned': 105_830_947.0,
+        'markup_expensed': 44_404_157.0,
+        'net_markup_income': 61_426_790.0,
+    }
+    checks = {check['check_name']: check for check in extract.run_checks(values)}
+    assert checks['net_markup_identity']['status'] == 'pass'
+
+
+def test_bank_labels_map_to_canonical_items():
+    cases = {
+        'Profit / return earned on Islamic financing and related assets': 'markup_earned',
+        'Mark-up / return earned': 'markup_earned',
+        'Profit / return on deposits and other dues expensed': 'markup_expensed',
+        'Net profit / return': 'net_markup_income',
+        'Fee and Commission Income': 'fee_income',
+        'Dividend income': 'dividend_income',
+        'Operating expenses': 'operating_expenses',
+    }
+    for label, expected in cases.items():
+        assert extract.match_line_item(label, 'IS') == expected, label
+
+
+def test_bank_profit_and_loss_heading():
+    assert extract.classify_page(
+        'CONDENSED INTERIM UNCONSOLIDATED\nSTATEMENT OF PROFIT AND LOSS ACCOUNT (UNAUDITED)\n'
+        'FOR THE QUARTER ENDED MARCH 31, 2026'
+    ) == 'IS'
+    # UBL drops "statement of" entirely.
+    assert extract.classify_page(
+        'UNCONSOLIDATED CONDENSED INTERIM PROFIT AND LOSS ACCOUNT\n(UN-AUDITED)\n'
+        'FOR THE THREE MONTHS ENDED MARCH 31, 2026'
+    ) == 'IS'
 
 
 def test_balance_sheet_identity_catches_a_broken_total():
