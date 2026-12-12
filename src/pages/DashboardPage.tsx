@@ -19,11 +19,13 @@ import {
   Typography,
 } from '@mui/material'
 import { WeightModeToggle } from '../components/WeightModeToggle'
+import { AllocationSpendPanel } from '../components/AllocationSpendPanel'
 import { BrokerIcon, EntityLabel, HoldingIcon, SectorIcon } from '../components/EntityIcon'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { indexLabel } from '../lib/index-labels'
 import { brokerName, ownerName } from '../lib/parties'
 import { UNASSIGNED_SECTOR } from '../lib/sectors'
+import { summarizeAllocationSpend } from '../lib/portfolio-settings'
 import {
   formatPct,
   formatPkr,
@@ -246,8 +248,20 @@ export function DashboardPage() {
     syncs,
     syncing,
     syncIndexes,
+    portfolioSettings,
+    constituentsByIndex,
   } = usePortfolioContext()
   const [weightMode, setWeightMode] = useState<WeightMode>('actual')
+
+  const allocationSpend = useMemo(() => {
+    const code = portfolioSettings.primaryIndex
+    return summarizeAllocationSpend(
+      holdings,
+      constituentsByIndex[code],
+      portfolioSettings.rules[code],
+      code,
+    )
+  }, [constituentsByIndex, holdings, portfolioSettings])
 
   const weightedComparison = useMemo(
     () => withWeightMode(comparison, weightMode),
@@ -521,6 +535,8 @@ export function DashboardPage() {
         />
       </Stack>
 
+      <AllocationSpendPanel summary={allocationSpend} holdings={holdings} />
+
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2}>
         <Card sx={{ flex: 1 }}>
           <CardContent>
@@ -709,7 +725,7 @@ export function DashboardPage() {
             </Typography>
             {topDividendPayers.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-                Register dividends from a holding drawer to populate this.
+                Add dividends on the Dividends tab or from a holding drawer.
               </Typography>
             ) : (
               <Table size="small" sx={{ mt: 1.5 }}>

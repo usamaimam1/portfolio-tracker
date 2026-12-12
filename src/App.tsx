@@ -8,6 +8,7 @@ import { IndexesPage } from './pages/IndexesPage'
 import { LoginPage } from './pages/LoginPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { PlannerPage } from './pages/PlannerPage'
+import { AskPage } from './pages/AskPage'
 import { PortfolioPage } from './pages/PortfolioPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ReportsPage } from './pages/ReportsPage'
@@ -16,6 +17,7 @@ import { TransactionsPage } from './pages/TransactionsPage'
 import { BrokersPage } from './pages/BrokersPage'
 import { OwnersPage } from './pages/OwnersPage'
 import { WatchlistPage } from './pages/WatchlistPage'
+import { DividendsPage } from './pages/DividendsPage'
 import { Box, CircularProgress } from '@mui/material'
 import { appTheme } from './theme'
 
@@ -40,10 +42,12 @@ function ProtectedRoutes() {
         <Route path="portfolio" element={<PortfolioPage />} />
         <Route path="watchlist" element={<WatchlistPage />} />
         <Route path="transactions" element={<TransactionsPage />} />
+        <Route path="dividends" element={<DividendsPage />} />
         <Route path="brokers" element={<BrokersPage />} />
         <Route path="owners" element={<OwnersPage />} />
         <Route path="compare" element={<ComparePage />} />
         <Route path="planner" element={<PlannerPage />} />
+        <Route path="ask" element={<AskPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="indexes" element={<IndexesPage />} />
         <Route path="reports" element={<ReportsPage />} />

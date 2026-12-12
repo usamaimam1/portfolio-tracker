@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
+  Alert,
   Box,
   Button,
   Card,
@@ -9,6 +10,7 @@ import {
   Typography,
 } from '@mui/material'
 import { usePortfolioContext } from '../context/PortfolioContext'
+import { reportNarrative } from '../lib/ai-api'
 import {
   downloadBlob,
   exportAllHoldingsCsv,
@@ -118,6 +120,14 @@ export function ReportsPage() {
     portfolioSettings,
   } = usePortfolioContext()
 
+  const [narrative, setNarrative] = useState<string | null>(null)
+  const [stanceSummary, setStanceSummary] = useState<
+    Array<{ symbol: string; stance: string; validation: string | null; confidence: number | null }>
+  >([])
+  const [narrativeLoading, setNarrativeLoading] = useState(false)
+  const [narrativeError, setNarrativeError] = useState<string | null>(null)
+  const [narrativeMeta, setNarrativeMeta] = useState<string | null>(null)
+
   const byDate = useMemo(() => {
     const map = new Map<string, PortfolioDailySnapshot[]>()
     for (const s of snapshots) {
@@ -205,6 +215,86 @@ export function ReportsPage() {
             Current portfolio uses live holdings and prices. Snapshot exports use data captured at
             market open/close after PSX sync.
           </Typography>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 1 }}>
+            AI weekly narrative
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Allocation gaps, cross-check stances, and YouTube vs DPS filing notes. Cached daily.
+            Not financial advice.
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mb: 1.5 }}>
+            <Button
+              variant="contained"
+              disabled={narrativeLoading}
+              onClick={() => {
+                setNarrativeLoading(true)
+                setNarrativeError(null)
+                void reportNarrative(false)
+                  .then((res) => {
+                    setNarrative(res.narrative)
+                    setStanceSummary(res.stanceSummary ?? [])
+                    setNarrativeMeta(
+                      `${res.cached ? 'Cached' : 'Fresh'}${res.generatedAt ? ` · ${new Date(res.generatedAt).toLocaleString()}` : ''}`,
+                    )
+                  })
+                  .catch((e) =>
+                    setNarrativeError(e instanceof Error ? e.message : 'Narrative failed'),
+                  )
+                  .finally(() => setNarrativeLoading(false))
+              }}
+            >
+              {narrativeLoading ? 'Generating…' : 'Generate narrative'}
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={narrativeLoading}
+              onClick={() => {
+                setNarrativeLoading(true)
+                setNarrativeError(null)
+                void reportNarrative(true)
+                  .then((res) => {
+                    setNarrative(res.narrative)
+                    setStanceSummary(res.stanceSummary ?? [])
+                    setNarrativeMeta(
+                      `Refreshed${res.generatedAt ? ` · ${new Date(res.generatedAt).toLocaleString()}` : ''}`,
+                    )
+                  })
+                  .catch((e) =>
+                    setNarrativeError(e instanceof Error ? e.message : 'Narrative failed'),
+                  )
+                  .finally(() => setNarrativeLoading(false))
+              }}
+            >
+              Force refresh
+            </Button>
+          </Stack>
+          {narrativeMeta && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+              {narrativeMeta}
+            </Typography>
+          )}
+          {narrativeError && <Alert severity="error">{narrativeError}</Alert>}
+          {stanceSummary.length > 0 && (
+            <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1.5 }}>
+              {stanceSummary.map((s) => (
+                <Chip
+                  key={s.symbol}
+                  size="small"
+                  label={`${s.symbol}: ${s.stance}${s.validation ? ` (${s.validation})` : ''}`}
+                />
+              ))}
+            </Stack>
+          )}
+          {narrative && (
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+              {narrative}
+            </Typography>
+          )}
         </CardContent>
       </Card>
 
