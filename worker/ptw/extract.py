@@ -22,12 +22,14 @@ log = logging.getLogger(__name__)
 EXTRACTOR_VERSION = 'extract-v1'
 
 # --------------------------------------------------------------- statements
-# Quarterly accounts prefix the heading with "Condensed Interim"; annuals do not.
-_PREFIX = r'^(?:condensed\s+)?(?:interim\s+)?'
+# Headings vary by filer: "Condensed Interim", "Consolidated", "Unconsolidated",
+# "Separate", and some older reports still say "Balance Sheet". They also wrap
+# onto a second line, so the page head is joined before matching.
+_PREFIX = r'^(?:(?:condensed|interim|consolidated|unconsolidated|separate)\s+)*'
 STATEMENT_HEADINGS = (
-    ('BS', re.compile(_PREFIX + r'statement of financial position', re.I)),
-    ('IS', re.compile(_PREFIX + r'statement of profit or loss', re.I)),
-    ('CF', re.compile(_PREFIX + r'statement of cash flows', re.I)),
+    ('BS', re.compile(_PREFIX + r'(?:statement of financial position|balance sheet)\b', re.I)),
+    ('IS', re.compile(_PREFIX + r'statement of profit or loss\b', re.I)),
+    ('CF', re.compile(_PREFIX + r'statement of cash flows\b', re.I)),
 )
 
 UNIT_PATTERNS = (
@@ -36,9 +38,10 @@ UNIT_PATTERNS = (
 )
 
 PERIOD_ENDED = re.compile(
-    r'(?:year|period)\s+ended\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I
+    r'(?:year|period)\s+(?:ended|from[^.]{0,60}?to)\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})',
+    re.I,
 )
-PERIOD_AS_AT = re.compile(r'\bas at\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I)
+PERIOD_AS_AT = re.compile(r'\b(?:as\s+)?at\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I)
 
 # ------------------------------------------------------------------- tokens
 NIL_TOKENS = {'-', '–', '—', '−'}
@@ -57,26 +60,37 @@ NUMBER_ROW = re.compile(r'\d')
 IS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (key, re.compile(pattern, re.I))
     for key, pattern in (
+        # Revenue is "Turnover - net", "Net sales", or plain "SALES - NET".
         ('revenue', r'^turnover\s*[-–—]\s*net\b'),
         ('revenue', r'^net (sales|turnover|revenue)\b'),
+        ('revenue', r'^(sales|turnover)\b'),
         ('revenue', r'^revenue( from (contracts|contracts with customers))?\b'),
         ('cost_of_sales', r'^cost of (sales|goods sold|revenue)\b'),
         ('gross_profit', r'^gross profit\b'),
-        ('distribution_cost', r'^distribution (cost|costs|expenses?)\b'),
-        ('finance_cost', r'^finance (cost|costs)\b'),
+        (
+            'distribution_cost',
+            r'^(?:distribution|marketing|selling)(?:\s*(?:and|&)\s*'
+            r'(?:distribution|marketing|selling))?\s+(?:cost|costs|expense|expenses)\b',
+        ),
+        (
+            'admin_cost',
+            r'^(?:administrative|general)(?:\s*(?:and|&)\s*'
+            r'(?:general|administrative))?\s+(?:expenses?|costs?)\b',
+        ),
+        ('operating_profit', r'^operating profit\b'),
+        ('finance_cost', r'^(?:finance|financial)\s+(?:cost|costs|charges?)\b'),
         ('other_income', r'^other income\b'),
-        ('other_expenses', r'^other expenses?\b'),
+        ('other_expenses', r'^other (operating )?expenses?\b'),
         ('other_losses', r'^other losses?\b'),
         (
             'profit_before_tax_and_final_tax',
-            r'^profit before (income tax and final tax|taxation and final tax)\b',
+            r'^profit before (income tax(es)?|taxation|tax)( and | & )?'
+            r'(final taxes|final tax|levies)\b',
         ),
-        ('final_taxes', r'^final tax(es)?\b'),
-        ('profit_before_tax', r'^profit before (income tax|taxation)\b'),
-        ('taxation', r'^provision for (income )?tax(ation)?\b'),
-        ('taxation', r'^income tax expense\b'),
-        ('profit_after_tax', r'^profit for the (year|period)\b'),
-        ('profit_after_tax', r'^profit after (income )?tax(ation)?\b'),
+        ('final_taxes', r'^(?:(?:taxation|levy)\s*[-–—]\s*)?final taxes?\b'),
+        ('profit_before_tax', r'^profit before (income tax(es)?|taxation|tax)\b'),
+        ('taxation', r'^(provision for (income )?taxation|taxation|income tax expense)\b'),
+        ('profit_after_tax', r'^profit (after|for the)\b'),
         ('eps', r'^earnings per share\b'),
     )
 )
@@ -140,10 +154,22 @@ STATEMENT_RULES = {'IS': IS_RULES, 'BS': BS_RULES, 'CF': CF_RULES}
 
 # ------------------------------------------------------------------ parsing
 def classify_page(text: str) -> str | None:
-    head = [line.strip() for line in (text or '').splitlines()[:3] if line.strip()]
+    lines = [line.strip() for line in (text or '').splitlines()[:4] if line.strip()]
+    if not lines:
+        return None
+    joined = re.sub(r'\s+', ' ', ' '.join(lines))
     for statement, pattern in STATEMENT_HEADINGS:
-        if any(pattern.match(line) for line in head):
+        if pattern.match(joined):
             return statement
+
+    # Some filers print a company strip above the heading. Accept a heading line
+    # there only when the page also states a period, which is what separates a
+    # statement from the "Statement of Profit or Loss Summary" tables that carry
+    # six years of columns.
+    if parse_period(joined):
+        for statement, pattern in STATEMENT_HEADINGS:
+            if any(pattern.match(line) for line in lines):
+                return statement
     return None
 
 
@@ -382,6 +408,20 @@ def extract_statement_facts(
 # ---------------------------------------------------------------- validation
 TOLERANCE_RATIO = 1e-6
 
+# Filers are inconsistent: one statement prints cost of sales in parentheses and
+# the very next line as a positive number. When the plain sum misses, retry with
+# every expense treated as a deduction before calling the check a failure.
+EXPENSE_ITEMS = {
+    'cost_of_sales',
+    'distribution_cost',
+    'admin_cost',
+    'finance_cost',
+    'other_expenses',
+    'other_losses',
+    'taxation',
+    'final_taxes',
+}
+
 # (name, [(line_item, required)], target, description)
 SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
     (
@@ -395,6 +435,7 @@ SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
         [
             ('gross_profit', True),
             ('distribution_cost', False),
+            ('admin_cost', False),
             ('finance_cost', False),
             ('other_income', False),
             ('other_expenses', False),
@@ -461,6 +502,20 @@ def _skipped(name: str, missing: list[str], detail: str) -> dict[str, Any]:
     }
 
 
+def _sum_flipping_expenses(
+    values: dict[str, float], items: list[tuple[str, bool]]
+) -> tuple[float | None, list[str]]:
+    total = 0.0
+    missing: list[str] = []
+    for item, required in items:
+        if item in values:
+            value = values[item]
+            total += -abs(value) if item in EXPENSE_ITEMS else value
+        elif required:
+            missing.append(item)
+    return (None if missing else total), missing
+
+
 def _sum_of(
     values: dict[str, float], items: list[tuple[str, bool]]
 ) -> tuple[float | None, list[str]]:
@@ -483,16 +538,28 @@ def run_checks(values: dict[str, float]) -> list[dict[str, Any]]:
         actual = values.get(target)
         if expected is None or actual is None:
             checks.append(_skipped(name, missing or [target], detail))
-        else:
-            checks.append(
-                _compare(
+            continue
+
+        check = _compare(
+            name,
+            expected,
+            actual,
+            [item for item, _ in components] + [target],
+            detail,
+        )
+        if check['status'] == 'fail':
+            flipped, flipped_missing = _sum_flipping_expenses(values, components)
+            if flipped is not None and not flipped_missing:
+                retry = _compare(
                     name,
-                    expected,
+                    flipped,
                     actual,
                     [item for item, _ in components] + [target],
-                    detail,
+                    detail + ' (expenses read as deductions)',
                 )
-            )
+                if retry['status'] == 'pass':
+                    check = retry
+        checks.append(check)
 
     # Equity is rarely labelled as a total in these statements, so derive it from
     # the balance and test the components against that instead.
