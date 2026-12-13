@@ -64,7 +64,7 @@ psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f /tmp/prod.sql
 | page | expected |
 |---|---|
 | `/` dashboard | portfolio value, holdings count, index chart |
-| `/holdings` | rows; the chart icon opens a drawer, the row opens the detail page |
+| `/portfolio` | rows with a **Stance** chip (buy / hold / sell / watch, `—` when there is no valuation); the chart icon opens a drawer, the row opens the detail page |
 | `/portfolio/FFC` | position card, closing-price chart with buy markers, **Research** block: fair value 302.88 with a range bar, thesis for 2025-12-31, facts grouped by statement with page numbers and `checked` / `check` badges |
 | `/review` | queue of facts, claims, theses and failed checks; each with its reason |
 | `/dividends` | dividend calendar and yields |
@@ -89,6 +89,7 @@ python -m ptw backfill FFC --kind quarter --limit 1
 python -m ptw run --concurrency 3          # download → parse → extract
 python -m ptw value FFC                    # fair-value scenarios
 python -m ptw thesis FFC                   # research note from those numbers
+python -m ptw stance FFC                   # buy / hold / sell, with the reason
 python -m ptw review --all                 # refresh the review queue
 ```
 

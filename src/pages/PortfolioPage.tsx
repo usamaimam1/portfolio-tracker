@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Box,
@@ -25,6 +25,7 @@ import OpenInNewOutlinedIcon from '@mui/icons-material/OpenInNewOutlined'
 import { BrokerIcon, EntityLabel, HoldingIcon } from '../components/EntityIcon'
 import { HoldingDetailDrawer } from '../components/HoldingDetailDrawer'
 import { usePortfolioContext } from '../context/PortfolioContext'
+import { fetchStances, stanceTone, type HoldingStance } from '../lib/research-api'
 import { useTableSort } from '../hooks/useTableSort'
 import {
   filterByCompliance,
@@ -71,6 +72,22 @@ export function PortfolioPage() {
   const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('all')
   const [brokerFilter, setBrokerFilter] = useState('all')
   const [selected, setSelected] = useState<Holding | null>(null)
+  const [stances, setStances] = useState<Record<string, HoldingStance>>({})
+
+  useEffect(() => {
+    let active = true
+    fetchStances()
+      .then((rows) => {
+        if (active) setStances(rows)
+      })
+      .catch(() => {
+        if (active) setStances({})
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const navigate = useNavigate()
   const { sortKey, sortDir, toggle, sort } = useTableSort<HoldingsSortKey>('value', 'desc')
 
@@ -260,6 +277,7 @@ export function PortfolioPage() {
                   {header('Symbol', 'symbol')}
                   <TableCell>Allocation</TableCell>
                   {header('Compliance', 'compliance')}
+                  <TableCell>Stance</TableCell>
                   {header(
                     selectedBrokerName ? 'Broker qty' : 'Qty',
                     'quantity',
@@ -340,6 +358,22 @@ export function PortfolioPage() {
                           color={h.shariahCompliant ? 'success' : 'warning'}
                           variant="outlined"
                         />
+                      </TableCell>
+                      <TableCell>
+                        {stances[h.symbol] ? (
+                          <Tooltip title={stances[h.symbol].rationale}>
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              color={stanceTone(stances[h.symbol].stance)}
+                              label={stances[h.symbol].stance}
+                            />
+                          </Tooltip>
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">
+                            —
+                          </Typography>
+                        )}
                       </TableCell>
                       <TableCell align="right">
                         <Tooltip

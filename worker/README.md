@@ -62,6 +62,8 @@ objects, and page text on behalf of every user.
 | `python -m ptw claims <document-id>` | Extract claims from one transcript |
 | `python -m ptw value FFC` | Compute fair-value scenarios from the latest annual facts |
 | `python -m ptw thesis FFC` | Write the research note from those numbers |
+| `python -m ptw stance FFC` | Derive a buy/hold/sell stance from the valuation and price |
+| `python -m ptw stance` | Recompute the stance for every symbol with facts |
 
 Typical first run:
 
