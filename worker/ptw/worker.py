@@ -116,31 +116,41 @@ class Worker:
 
     # ---------------------------------------------------------------- loops
     def process_once(self) -> int:
-        """Claim one batch and run it. Returns how many jobs were handled."""
-        claimed = jobs_mod.claim(
+        """Claim and run one batch of each stage.
+
+        Downloads and the rest are claimed separately and in that order: a
+        backlog of downloads used to starve parsing, because both shared one
+        claim ordered by run_after and there were always older downloads.
+        """
+        handled = 0
+
+        network = jobs_mod.claim(
             self.db,
-            limit=max(self.settings.concurrency * 2, 1),
+            limit=self.settings.concurrency,
             worker_id=self.settings.worker_id,
-            kinds=list(KINDS),
+            kinds=list(PARALLEL_KINDS),
         )
-        if not claimed:
-            return 0
-
-        parallel = [job for job in claimed if job['kind'] in PARALLEL_KINDS]
-        serial = [job for job in claimed if job['kind'] not in PARALLEL_KINDS]
-
-        if parallel:
+        if network:
             with ThreadPoolExecutor(max_workers=self.settings.concurrency) as pool:
-                futures = {pool.submit(self._execute, job): job for job in parallel}
+                futures = {pool.submit(self._execute, job): job for job in network}
                 for future in as_completed(futures):
                     future.result()
+            handled += len(network)
 
+        serial_kinds = [kind for kind in KINDS if kind not in PARALLEL_KINDS]
+        serial = jobs_mod.claim(
+            self.db,
+            limit=max(self.settings.concurrency * 2, 4),
+            worker_id=self.settings.worker_id,
+            kinds=serial_kinds,
+        )
         for job in serial:
             if self.stopping.is_set():
                 break
             self._execute(job)
+        handled += len(serial)
 
-        return len(claimed)
+        return handled
 
     def run_until_empty(self) -> None:
         handled = 0
