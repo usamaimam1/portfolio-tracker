@@ -71,6 +71,7 @@ class Db:
         *,
         order: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         **filters: str,
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {'select': columns, **filters}
@@ -78,6 +79,8 @@ class Db:
             params['order'] = order
         if limit:
             params['limit'] = str(limit)
+        if offset:
+            params['offset'] = str(offset)
         response = self._session().get(
             f'{self.settings.rest_url}/{table}',
             params=params,
@@ -86,6 +89,31 @@ class Db:
         )
         self._check(response, f'select {table}')
         return response.json() or []
+
+    def select_all(
+        self,
+        table: str,
+        columns: str = '*',
+        *,
+        order: str = 'id',
+        page: int = 1000,
+        **filters: str,
+    ) -> list[dict[str, Any]]:
+        """Every matching row, paged past PostgREST's 1000-row cap.
+
+        PostgREST silently truncates a bare select, which made `ptw status` count
+        979 of 2,032 documents and `review --all` skip the newest facts.
+        """
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            chunk = self.select(
+                table, columns, order=order, limit=page, offset=offset, **filters
+            )
+            rows.extend(chunk)
+            if len(chunk) < page:
+                return rows
+            offset += page
 
     def insert(
         self,
