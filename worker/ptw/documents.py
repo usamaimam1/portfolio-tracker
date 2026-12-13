@@ -447,6 +447,15 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
         {'parse_state': 'extracted', 'parse_error': note, 'updated_at': utc_now()},
     )
 
+    # Keep the review queue honest: a re-extract invalidates the suggestions
+    # computed against the previous version of these facts.
+    enqueue_job(
+        db,
+        'review_document',
+        {'documentId': document_id, 'requestedBy': payload.get('requestedBy')},
+        user_id=payload.get('requestedBy'),
+    )
+
     log.info(
         'extracted %s: %d facts, %d checks (%d failed), %d verified kept, %d re-opened',
         doc.get('symbol'),
