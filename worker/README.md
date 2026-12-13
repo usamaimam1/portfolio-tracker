@@ -222,6 +222,10 @@ python -m ptw review --dividends      # the dividend ledger
 A verdict never accepts anything. `suspect` only moves an item to the top of the
 queue and says why; a human still signs off.
 
+Extraction queues its own review: `extract_facts` ends by enqueuing
+`review_document` for the same document, so suggestions are never left describing
+a previous version of the facts.
+
 ## Behaviour that matters
 
 **Downloads stop on an idle gap.** PSX sends the body and then parks the chunked
