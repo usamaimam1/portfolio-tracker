@@ -27,6 +27,18 @@ class PermanentError(Exception):
     """Retrying will not help (missing row, corrupt file, bad payload)."""
 
 
+CONTROL_CHARS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+
+def sanitize_text(text: str) -> str:
+    """Drop characters Postgres refuses to store.
+
+    PDF text layers routinely contain NULs and form feeds; PostgREST rejects the
+    whole page insert with `unsupported Unicode escape sequence` if one survives.
+    """
+    return CONTROL_CHARS.sub('', text or '')
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -250,7 +262,7 @@ def extract_pages(body: bytes, max_pages: int) -> tuple[list[dict[str, Any]], in
             pages.append(
                 {
                     'page_no': number,
-                    'text': text or None,
+                    'text': sanitize_text(text) or None,
                     'is_scanned': len(text.strip()) < TEXT_PAGE_MIN_CHARS,
                     'has_tables': has_tables,
                 }

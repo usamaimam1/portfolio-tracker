@@ -97,3 +97,10 @@ def test_needs_ocr_threshold():
     assert ocr.needs_ocr({'text': ''}) is True
     assert ocr.needs_ocr({'text': 'short'}) is True
     assert ocr.needs_ocr({'text': 'x' * 100}) is False
+
+
+def test_sanitize_text_drops_control_characters():
+    from ptw.documents import sanitize_text
+
+    assert sanitize_text('a\x00b\nc\x0cd\te') == 'ab\ncd\te'
+    assert sanitize_text(None) == ''
