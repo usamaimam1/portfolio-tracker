@@ -9,6 +9,10 @@ lerna-debug.log*
 
 node_modules
 dist
+
+# Local Python environment (worker)
+.venv/
+worker/.venv/
 dist-ssr
 *.local
 

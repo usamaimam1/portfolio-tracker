@@ -107,7 +107,7 @@ def cmd_status(args: argparse.Namespace, db: Db) -> int:
             print(f'{status:>10}: {counts[status]}')
 
     states: dict[str, int] = {}
-    for row in db.select('documents', 'parse_state'):
+    for row in db.select_all('documents', 'parse_state'):
         state = str(row.get('parse_state'))
         states[state] = states.get(state, 0) + 1
     for state in sorted(states):
@@ -242,7 +242,7 @@ def cmd_review(args: argparse.Namespace, db: Db) -> int:
             {
                 str(row['source_document_id'])
                 for table in ('facts', 'claims')
-                for row in db.select(table, 'source_document_id', limit=1000)
+                for row in db.select_all(table, 'source_document_id')
             }
         )
         if not targets:
