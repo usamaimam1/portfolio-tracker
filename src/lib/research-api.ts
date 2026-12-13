@@ -60,9 +60,17 @@ export type ResearchSuggestion = {
   findings: { rule: string; level: string; message: string }[]
 }
 
+export type HoldingStance = {
+  symbol: string
+  stance: 'buy' | 'hold' | 'sell' | 'watch'
+  confidence: number | null
+  rationale: string
+}
+
 export type HoldingResearch = {
   symbol: string
   price: number | null
+  stance: HoldingStance | null
   facts: ResearchFact[]
   claims: ResearchClaim[]
   valuations: ResearchValuation[]
@@ -179,7 +187,7 @@ export async function fetchHoldingResearch(
   symbol: string,
   price: number | null,
 ): Promise<HoldingResearch> {
-  const [facts, claims, valuations, theses, filings] = await Promise.all([
+  const [facts, claims, valuations, theses, filings, stances] = await Promise.all([
     supabase
       .from('facts')
       .select(
@@ -214,9 +222,20 @@ export async function fetchHoldingResearch(
       .eq('source_system', 'psx_financials')
       .order('published_at', { ascending: false, nullsFirst: false })
       .limit(12),
+    supabase
+      .from('holding_ai_stances')
+      .select('symbol, stance, confidence, rationale')
+      .eq('symbol', symbol)
+      .limit(1),
   ])
 
-  const failure = facts.error ?? claims.error ?? valuations.error ?? theses.error ?? filings.error
+  const failure =
+    facts.error ??
+    claims.error ??
+    valuations.error ??
+    theses.error ??
+    filings.error ??
+    stances.error
   if (failure) throw new Error(failure.message)
 
   const factRows = (facts.data ?? []) as ResearchFact[]
@@ -243,6 +262,7 @@ export async function fetchHoldingResearch(
   return {
     symbol,
     price,
+    stance: ((stances.data ?? []) as HoldingStance[])[0] ?? null,
     facts: factRows,
     claims: claimRows,
     valuations: (valuations.data ?? []) as ResearchValuation[],
@@ -250,4 +270,22 @@ export async function fetchHoldingResearch(
     filings: (filings.data ?? []) as ResearchFiling[],
     suggestions,
   }
+}
+
+export function stanceTone(stance: string): 'success' | 'error' | 'default' | 'info' {
+  if (stance === 'buy') return 'success'
+  if (stance === 'sell') return 'error'
+  if (stance === 'hold') return 'info'
+  return 'default'
+}
+
+export async function fetchStances(): Promise<Record<string, HoldingStance>> {
+  const { data, error } = await supabase
+    .from('holding_ai_stances')
+    .select('symbol, stance, confidence, rationale')
+    .limit(200)
+  if (error) throw new Error(error.message)
+  return Object.fromEntries(
+    ((data ?? []) as HoldingStance[]).map((row) => [row.symbol, row]),
+  )
 }

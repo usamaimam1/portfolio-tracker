@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, memos, ocr, psx, reviewer, thesis, valuation, youtube
+from . import documents, memos, ocr, psx, reviewer, stance, thesis, valuation, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -279,6 +279,25 @@ def cmd_ocr_probe(args: argparse.Namespace, db: Db) -> int:
     return 0
 
 
+def cmd_stance(args: argparse.Namespace, db: Db) -> int:
+    owner = documents.resolve_owner(db, args.settings, {'requestedBy': args.user_id})
+    if args.symbol:
+        results = [stance.compute_for_symbol(db, owner, args.symbol.upper())]
+    else:
+        results = stance.compute_all(db, args.settings, owner)
+
+    for result in results:
+        print(
+            f'{result.symbol:<8} {result.stance:<6} confidence {result.confidence:>5.0f}'
+            f'  {result.rationale[:90]}'
+        )
+    counts: dict[str, int] = {}
+    for result in results:
+        counts[result.stance] = counts.get(result.stance, 0) + 1
+    print(' · '.join(f'{name}: {count}' for name, count in sorted(counts.items())))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='ptw',
@@ -350,6 +369,11 @@ def build_parser() -> argparse.ArgumentParser:
     thesis.add_argument('--user-id', default=None)
     thesis.add_argument('--as-of', default=None)
     thesis.set_defaults(func=cmd_thesis)
+
+    stances = sub.add_parser('stance', help='derive buy/hold/sell for holdings')
+    stances.add_argument('symbol', nargs='?', default=None)
+    stances.add_argument('--user-id', default=None)
+    stances.set_defaults(func=cmd_stance)
 
     probe = sub.add_parser('ocr-probe', help='print OCR text for a document page')
     probe.add_argument('document_id')

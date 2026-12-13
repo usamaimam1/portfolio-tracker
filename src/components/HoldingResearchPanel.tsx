@@ -20,6 +20,7 @@ import {
   humaniseLineItem,
   periodsOf,
   pricePosition,
+  stanceTone,
   upsidePct,
   youtubeTimestamp,
   type HoldingResearch,
@@ -107,6 +108,19 @@ export function HoldingResearchPanel({
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {research.stance && (
+              <Tooltip title={research.stance.rationale}>
+                <Chip
+                  size="small"
+                  color={stanceTone(research.stance.stance)}
+                  label={
+                    research.stance.confidence !== null
+                      ? `${research.stance.stance} ${Math.round(research.stance.confidence)}`
+                      : research.stance.stance
+                  }
+                />
+              </Tooltip>
+            )}
             <Chip size="small" label={`${research.facts.length} facts`} />
             <Chip
               size="small"

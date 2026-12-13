@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from . import stance
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
@@ -327,7 +328,16 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         result['rows'][-1]['fair_high'],
         result['price'],
     )
+    # A fresh valuation invalidates the stance derived from the previous one.
+    try:
+        derived = stance.compute_for_symbol(db, owner, symbol)
+        stance_note = {'stance': derived.stance, 'confidence': derived.confidence}
+    except Exception as exc:  # a stance failure must not lose the valuation
+        log.warning('stance for %s failed: %s', symbol, exc)
+        stance_note = None
+
     return {
+        'stance': stance_note,
         'symbol': symbol,
         'asOf': as_of,
         'price': result['price'],
