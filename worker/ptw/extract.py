@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 'extract-v5'
+EXTRACTOR_VERSION = 'extract-v6'
 
 # --------------------------------------------------------------- statements
 # Headings vary by filer: "Condensed Interim", "Consolidated", "Unconsolidated",
@@ -460,14 +460,15 @@ SPLIT_DIGITS = re.compile(r'\d{3}\)? \d{1,2} \d{1,3},\d{3}|\(\d{1,2} \d')
 
 
 def quarter_values(
-    line: str, *, digits_split: bool = False
+    line: str, *, digits_split: bool = False, printed: frozenset[str] = frozenset()
 ) -> tuple[str, list[float]] | None:
     """The label and exactly four values of a quarter-and-cumulative row, or None.
 
     A lone one or two digit number between two values is never a value itself: it is
     the front of the next one ("661,190,414 7 13,608,154"). Before the first value it
     could also be a note number; `digits_split` says the page has split numbers, and
-    then a row that can be read both ways is left out.
+    then a row that can be read both ways is left out, unless only the joined number is
+    among `printed`, the numbers found whole elsewhere in the report.
     """
     text = re.sub(r'\bRs\.?\s*(?=[\d(])', '', line)
     text = re.sub(r'\(\s+', '(', text)
@@ -489,7 +490,9 @@ def quarter_values(
                 if not _is_value(token):
                     return None
             elif digits_split and _is_value(before + token):
-                return None
+                if before + token not in printed or token in printed:
+                    return None
+                token = tokens.pop() + token
         number = _to_number(token)
         if number is None:
             return None
@@ -518,7 +521,9 @@ def quarter_columns(text: str) -> tuple[int, int, int, int] | None:
 
     if any(len(row) == 4 and row[:2] == row[2:] and row[0] > row[1] for row in years):
         for line in head:
-            quarter, cumulative = QUARTER_WORDS.search(line), CUMULATIVE_WORDS.search(line)
+            quarter = QUARTER_WORDS.search(line)
+            # Some print just "Period ended" over the year to date.
+            cumulative = CUMULATIVE_WORDS.search(line) or re.search(r'\bperiod ended\b', line, re.I)
             if quarter and cumulative:
                 return (0, 2, 1, 3) if quarter.start() < cumulative.start() else (2, 0, 3, 1)
         return None
@@ -543,7 +548,9 @@ def quarter_columns(text: str) -> tuple[int, int, int, int] | None:
     return None
 
 
-def quarter_rows(text: str) -> list[tuple[str, str, float, float, float]] | None:
+def quarter_rows(
+    text: str, printed: frozenset[str] = frozenset()
+) -> list[tuple[str, str, float, float, float]] | None:
     """(line item, label, quarter, year to date, last year to date), or None if unproven.
 
     The headings and the revenue figures must agree on which columns are the
@@ -559,7 +566,7 @@ def quarter_rows(text: str) -> list[tuple[str, str, float, float, float]] | None
     previous = ''
     for raw in text.splitlines():
         line = raw.strip()
-        parsed = quarter_values(line, digits_split=digits_split)
+        parsed = quarter_values(line, digits_split=digits_split, printed=printed)
         if parsed is None:
             if ',' in line and is_net_revenue('revenue', line):
                 net_unreadable = True
@@ -730,7 +737,15 @@ def extract_statement_facts(
         # quarter. The first one is the company's own; the group's comes later.
         for page in pages:
             page_no = int(page['page_no'])
-            rows = quarter_rows(page.get('text') or '') if segments.get(page_no) == 'IS' else None
+            if segments.get(page_no) != 'IS':
+                continue
+            printed = frozenset(
+                token.strip('()')
+                for other in pages
+                if other is not page and int(other['page_no']) in segments
+                for token in (other.get('text') or '').split()
+            )
+            rows = quarter_rows(page.get('text') or '', printed)
             if not rows:
                 continue
             facts = [
@@ -753,14 +768,14 @@ def extract_statement_facts(
                 }
                 for key, label, value, _to_date, _last_to_date in rows
             ]
-            printed = {key: (to_date, last) for key, _, _, to_date, last in rows}
+            to_dates = {key: (to_date, last) for key, _, _, to_date, last in rows}
             return ExtractResult(
                 facts=facts,
                 unit=unit,
                 period_end=period_end,
                 warnings=warnings,
                 year_to_date=year_to_date(
-                    pages, segments, page, printed, unit, months_covered(page.get('text') or '')
+                    pages, segments, page, to_dates, unit, months_covered(page.get('text') or '')
                 ),
             )
 

@@ -194,3 +194,30 @@ def test_later_notes_and_group_pages_do_not_fill_gaps():
     values = values_of(result)
     assert values['revenue'] == 1_000_000
     assert 'cost_of_sales' not in values
+
+
+def test_period_ended_over_the_year_to_date_columns_is_understood():
+    text = """Unconsolidated Condensed Interim Statement of Profit or Loss
+For the nine months ended 31 March 2026 (Un-audited)
+Period ended Quarter ended
+31 March 31 March 31 March 31 March
+2026 2025 2026 2025
+Note (Rupees in thousand)
+REVENUE 8 133,341,843 134,676,293 46,415,802 45,259,769
+PROFIT AFTER TAXATION 3,892,233 4,839,224 545,416 695,873"""
+    result = read(text)
+    assert values_of(result)['profit_after_tax'] == 545_416
+    assert result.year_to_date['months'] == 9
+    assert result.year_to_date['figures']['profit_after_tax']['current'] == 3_892_233_000
+
+
+def test_a_split_number_is_joined_when_another_page_prints_it_whole():
+    line = 'Profit after income tax 2 75,415,168 220,375,175 883,440,226 678,842,776'
+
+    def value(*printed: str):
+        return extract.quarter_values(line, digits_split=True, printed=frozenset(printed))
+
+    assert value() is None
+    assert value('275,415,168')[1][0] == 275_415_168
+    # Both readings appear in the report, so neither is proven.
+    assert value('275,415,168', '75,415,168') is None
