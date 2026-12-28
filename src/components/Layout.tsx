@@ -29,6 +29,7 @@ import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined'
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined'
+import EmojiEventsOutlinedIcon from '@mui/icons-material/EmojiEventsOutlined'
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { formatPkr } from '../lib/portfolio'
@@ -37,6 +38,7 @@ import { DRAWER_WIDTH } from '../theme'
 const nav = [
   { to: '/', label: 'Dashboard', icon: <DashboardOutlinedIcon /> },
   { to: '/portfolio', label: 'Holdings', icon: <AccountBalanceWalletOutlinedIcon /> },
+  { to: '/scoreboard', label: 'KMI-30 scoreboard', icon: <EmojiEventsOutlinedIcon /> },
   { to: '/watchlist', label: 'Watchlist', icon: <VisibilityOutlinedIcon /> },
   { to: '/transactions', label: 'Transactions', icon: <ReceiptLongOutlinedIcon /> },
   { to: '/dividends', label: 'Dividends', icon: <PaymentsOutlinedIcon /> },

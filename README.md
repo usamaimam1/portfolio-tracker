@@ -100,6 +100,7 @@ about six minutes — longer than any Netlify invocation allows. See
 - **Scheduled sync** — KMI30, KSE100, KSE All Share (ALLSHR), KMI All Share at market open/close
 - **Daily reports** — downloadable CSV/JSON in Reports tab; open/close snapshots after scheduled sync
 - **Holdings** — expandable detail drawer with editable transaction corrections
+- **KMI-30 scoreboard** — your return, after dividends and costs, against the same money in KMI-30 on the same days. Upload a KMI-30 history CSV (Date and Close columns) to use it
 - **Compare** — actual vs preferred target weights with drift
 - **MUI admin UI** — enterprise light console layout
 
