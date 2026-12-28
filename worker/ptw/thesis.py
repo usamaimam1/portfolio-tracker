@@ -16,8 +16,8 @@ from typing import Any
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
+from .facts import latest_facts
 from .llm import LLM, LLMError
-from .valuation import latest_facts
 
 log = logging.getLogger(__name__)
 

@@ -125,7 +125,9 @@ Known limits, by design:
 
 - Only two numeric columns are read. A six- or nine-month report prints the
   quarter and the cumulative period side by side, so the extractor refuses those
-  documents (`needs_review`) instead of storing the wrong column.
+  documents (`needs_review`) instead of storing the wrong column, and removes any
+  facts an earlier version stored for them. Interim reports that do not say how
+  many months they cover are refused too.
 - Quarterly reports are read from the same rules as annuals, including FFC's
   `CONDENSED INTERIM` headings and `(Rupees '000)` unit line.
 - A layout with no recognisable statement headings yields no facts, and the
@@ -160,7 +162,9 @@ lands in `llm_usage` so the monthly budget is visible.
 ## Valuation and thesis
 
 `value_company` is arithmetic on facts that already passed the accounting checks.
-Three methods, each with a low/base/high scenario:
+Facts a reviewer rejected are left out, all facts come from one filing, and each
+is converted to rupees using its own unit. Three methods, each with a low/base/high
+scenario:
 
 | method | formula | what it assumes |
 |---|---|---|
@@ -187,6 +191,13 @@ face value` is used only when it reproduces the statement's own EPS to within 2%
 otherwise the share count is backed out of `profit ÷ EPS`, so a wrong face value
 cannot distort every per-share figure. Which path was taken is stored as
 `shares_source`.
+
+`ptw stance` compares the composite with the price: more than 10% above is `buy`,
+more than 10% below is `sell`, otherwise `hold`. It answers `watch` when the valued
+filing fails an accounting check, when there is no fair value or price, or when the
+company has no positive earnings (book value alone would ignore the losses). A
+calculated stance is stored with `model = 'rules'`, and the app's AI cross-check
+never overwrites it; its opinion is kept as a note.
 
 `write_thesis` asks the model for prose over that JSON — facts, checks, valuation
 rows, and the best claims — and then **re-reads every number it wrote**. Any figure

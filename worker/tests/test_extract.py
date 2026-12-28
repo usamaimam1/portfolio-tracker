@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from ptw import extract
 
 from .statement_fixtures import (
@@ -418,3 +420,35 @@ def test_six_month_reports_are_refused_rather_than_guessed():
     result = extract.extract_statement_facts(half_year, symbol='FFC', document_id='doc-h1')
     assert result.facts == []
     assert any('multi-period' in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    ('header', 'kind'),
+    [
+        ('For the year ended June 30, 2026', 'A'),
+        ('For the three months ended March 31, 2026', 'Q'),
+        ('For the three months period ended March 31, 2026', 'Q'),
+        ('For the quarter ended March 31, 2026', 'Q'),
+        ('For the six months ended December 31, 2025', None),
+        ('For the nine months ended March 31, 2026', None),
+        ('For the nine months period ended March 31, 2026', None),
+        ('For the quarter and nine months ended March 31, 2026', None),
+        ('For the half year ended December 31, 2025', None),
+        ('For the period ended March 31, 2026', None),
+    ],
+)
+@pytest.mark.parametrize('strip', ['', 'XYZ Limited\n'])
+def test_part_year_reports_are_never_stored_as_a_full_year(header, kind, strip):
+    interim = '' if kind == 'A' else 'Condensed Interim '
+    page = (
+        f'{strip}{interim}Statement of Profit or Loss\n{header}\n'
+        'Profit after taxation 500,000 400,000'
+    )
+    result = extract.extract_statement_facts(
+        [{'page_no': 1, 'text': page}], symbol='XYZ', document_id='doc-1'
+    )
+    if kind is None:
+        assert result.facts == []
+        assert result.unsupported
+    else:
+        assert {row['period_kind'] for row in result.facts} == {kind}

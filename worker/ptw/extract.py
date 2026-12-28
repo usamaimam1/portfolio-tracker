@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 'extract-v1'
+EXTRACTOR_VERSION = 'extract-v2'
 
 # --------------------------------------------------------------- statements
 # Headings vary by filer: "Condensed Interim", "Consolidated", "Unconsolidated",
@@ -44,7 +44,7 @@ UNIT_PATTERNS = (
 )
 
 PERIOD_ENDED = re.compile(
-    r'(?:year|period)\s+(?:ended|from[^.]{0,60}?to)\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})',
+    r'(?:year|period|quarter|months?)\s+(?:ended|from[^.]{0,60}?to)\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})',
     re.I,
 )
 PERIOD_AS_AT = re.compile(r'\b(?:as\s+)?at\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})', re.I)
@@ -303,10 +303,14 @@ def classify_period_kind(
     than storing the wrong column.
     """
     lower = (text or '').lower()
-    if re.search(r'(six|nine)[- ]month period|half[- ]year|year to date', lower):
+    if re.search(r'\b(six|nine|6|9)[- ]months?\b|half[- ]year|year to date', lower):
         return 'Q', None, 'multi-period report (quarter plus cumulative) is not supported yet'
-    if re.search(r'(three|3)[- ]month period|for the quarter', lower):
+    if re.search(r'\b(three|3)[- ]months?\b|for the quarter|quarter ended', lower):
         return 'Q', quarter_of(period_end), None
+    if re.search(r'\binterim\b', lower):
+        # Interim accounts are never a full year; storing them as one would value
+        # the company on part of its earnings.
+        return 'Q', None, 'interim report does not state how many months it covers'
     return 'A', None, None
 
 
@@ -361,6 +365,8 @@ class ExtractResult:
     unit: str
     period_end: date | None
     warnings: list[str]
+    # Set when the report was read but covers a period this reader cannot store.
+    unsupported: str | None = None
 
 
 def extract_statement_facts(
@@ -372,9 +378,10 @@ def extract_statement_facts(
 
     # Annual statements say "for the year ended"; quarterly ones say "for the
     # three month period ended", which only the profit or loss page states, so
-    # read the headers of every statement page together.
+    # read the headers of every statement page together. Look as deep as
+    # classify_page does: a company strip can push the period down a line or two.
     heading_text = '\n'.join(
-        '\n'.join((page.get('text') or '').splitlines()[:2])
+        '\n'.join([line for line in (page.get('text') or '').splitlines() if line.strip()][:4])
         for page in pages
         if int(page['page_no']) in segments
     )
@@ -394,7 +401,13 @@ def extract_statement_facts(
     period_kind, quarter, unsupported = classify_period_kind(heading_text, period_end)
     if unsupported:
         warnings.append(unsupported)
-        return ExtractResult(facts=[], unit=unit, period_end=period_end, warnings=warnings)
+        return ExtractResult(
+            facts=[],
+            unit=unit,
+            period_end=period_end,
+            warnings=warnings,
+            unsupported=unsupported,
+        )
 
     facts: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()

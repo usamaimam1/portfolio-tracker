@@ -17,10 +17,12 @@ from . import stance
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
+from .facts import latest_facts
 
 log = logging.getLogger(__name__)
 
 FACE_VALUE_DEFAULT = 10.0
+UNIT_SCALE = {'PKR': 1.0, 'PKR_000': 1_000.0, 'PKR_M': 1_000_000.0}
 
 
 @dataclass
@@ -74,47 +76,28 @@ class ShareBase:
     implied_eps: float | None = None
 
 
-def latest_facts(db: Db, user_id: str, symbol: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    rows = db.select(
-        'facts',
-        'id, line_item, value, unit, period_end, period_kind, statement, source_document_id',
-        user_id=f'eq.{user_id}',
-        company_symbol=f'eq.{symbol}',
-        order='period_end.desc',
-    )
-    if not rows:
-        return [], {}
-
-    # A single quarter is not a valuation base: an EPS of one quarter would look
-    # like a cheap stock. Use the latest full year, even when a newer quarter exists.
-    annual = [row for row in rows if row['period_kind'] == 'A']
-    if not annual:
-        return [], {}
-
-    latest_period = max(row['period_end'] for row in annual)
-    selected = [row for row in annual if row['period_end'] == latest_period]
-    return selected, {'period_end': latest_period, 'period_kind': 'A'}
+def in_rupees(row: dict[str, Any]) -> float:
+    """A fact's value in rupees, using the unit stored on that fact."""
+    return float(row['value']) * UNIT_SCALE[row['unit']]
 
 
-def resolve_shares(
-    values: dict[str, float], facts_by_item: dict[str, dict[str, Any]], face_value: float
-) -> ShareBase:
-    """Pick a share count and say where it came from.
+def resolve_shares(rupees: dict[str, float], face_value: float) -> ShareBase:
+    """Pick a share count and say where it came from. Every input is in rupees.
 
     The statement's own EPS is validated by the accounting checks, so it is the
     authority: if share capital / face value reproduces it, use that; otherwise
     back the share count out of EPS so a wrong face value cannot distort every
     per-share figure.
     """
-    profit = values.get('profit_after_tax')
-    eps = values.get('eps')
-    share_capital = values.get('share_capital')
+    profit = rupees.get('profit_after_tax')
+    eps = rupees.get('eps')
+    share_capital = rupees.get('share_capital')
 
     if share_capital and share_capital > 0:
-        shares = share_capital * 1000 / face_value  # facts are in PKR '000
+        shares = share_capital / face_value
         if eps and profit:
-            implied = (profit * 1000) / shares
-            if abs(implied - eps) / eps <= 0.02:
+            implied = profit / shares
+            if abs(implied - eps) / abs(eps) <= 0.02:
                 return ShareBase(
                     shares=shares, source='share_capital/face_value', implied_eps=implied
                 )
@@ -122,13 +105,13 @@ def resolve_shares(
             return ShareBase(shares=shares, source='share_capital/face_value')
 
     if eps and profit:
-        return ShareBase(shares=(profit * 1000) / eps, source='profit_after_tax/eps')
+        return ShareBase(shares=profit / eps, source='profit_after_tax/eps')
 
     raise PermanentError('cannot derive a share count — facts lack share capital or EPS')
 
 
 def equity(values: dict[str, float]) -> float | None:
-    """Total equity in the statement's own unit, from the balance sheet identity."""
+    """Total equity, in the unit of `values`, from the balance sheet identity."""
     total = values.get('total_equity_and_liabilities')
     liabilities = values.get('total_liabilities')
     if total is None or liabilities is None:
@@ -142,25 +125,25 @@ def compute_valuation(
     price: float | None,
     assumptions: Assumptions,
 ) -> dict[str, Any]:
-    values = {row['line_item']: float(row['value']) for row in facts}
+    # Each fact carries its own unit: EPS is always rupees per share while the
+    # statement around it may be in thousands or millions.
+    values = {row['line_item']: in_rupees(row) for row in facts}
     facts_by_item = {row['line_item']: row for row in facts}
-
-    unit = facts[0]['unit'] if facts else 'PKR_000'
-    scale = {'PKR': 1.0, 'PKR_000': 1000.0, 'PKR_M': 1_000_000.0}.get(unit, 1000.0)
 
     profit = values.get('profit_after_tax')
     if profit is None:
         raise PermanentError('facts have no profit after tax — run extraction first')
+    unit = facts_by_item['profit_after_tax']['unit']
 
-    shares = resolve_shares(values, facts_by_item, assumptions.face_value)
-    eps = values.get('eps') or (profit * scale) / shares.shares
+    shares = resolve_shares(values, assumptions.face_value)
+    eps = values.get('eps') or profit / shares.shares
 
     book = equity(values)
-    book_per_share = (book * scale / shares.shares) if book and shares.shares else None
+    book_per_share = (book / shares.shares) if book and shares.shares else None
 
     dividends = values.get('dividends_paid')
     dividend_per_share = (
-        abs(dividends) * scale / shares.shares
+        abs(dividends) / shares.shares
         if dividends is not None and shares.shares
         else None
     )
@@ -294,12 +277,21 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         target_price_to_book=float(payload.get('targetPb') or settings.valuation_target_pb),
     )
 
-    result = compute_valuation(facts, price=latest_price(db, symbol), assumptions=assumptions)
+    existing = {
+        'user_id': f'eq.{owner}',
+        'company_symbol': f'eq.{symbol}',
+        'as_of': f'eq.{as_of}',
+    }
+    try:
+        result = compute_valuation(facts, price=latest_price(db, symbol), assumptions=assumptions)
+    except PermanentError:
+        # The facts no longer support a valuation (a reviewer rejected the profit,
+        # say), so the earlier one and the stance built on it must not linger.
+        db.delete('valuations', existing)
+        stance.compute_for_symbol(db, owner, symbol, as_of=as_of)
+        raise
 
-    db.delete(
-        'valuations',
-        {'user_id': f'eq.{owner}', 'company_symbol': f'eq.{symbol}', 'as_of': f'eq.{as_of}'},
-    )
+    db.delete('valuations', existing)
     db.insert(
         'valuations',
         [
@@ -330,7 +322,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
     )
     # A fresh valuation invalidates the stance derived from the previous one.
     try:
-        derived = stance.compute_for_symbol(db, owner, symbol)
+        derived = stance.compute_for_symbol(db, owner, symbol, as_of=as_of)
         stance_note = {'stance': derived.stance, 'confidence': derived.confidence}
     except Exception as exc:  # a stance failure must not lose the valuation
         log.warning('stance for %s failed: %s', symbol, exc)
@@ -362,6 +354,7 @@ __all__ = [
     'compute_valuation',
     'equity',
     'handle_value',
+    'in_rupees',
     'latest_facts',
     'latest_price',
     'resolve_shares',

@@ -18,6 +18,7 @@ from typing import Any
 from .config import Settings
 from .db import Db
 from .documents import resolve_owner, utc_now
+from .facts import latest_facts
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,10 @@ MIN_PRICE = 1.0
 # error in the filing than a genuine mispricing, so it is reported, not acted on.
 IMPLAUSIBLE_LOW = 0.05
 IMPLAUSIBLE_HIGH = 20.0
+
+# Stored in `holding_ai_stances.model`, so a rule-derived stance can be told
+# apart from one a language model wrote. The Netlify cross-check reads it.
+RULE_MODEL = 'rules'
 
 
 @dataclass
@@ -136,7 +141,7 @@ def derive_stance(
             stance='watch',
             confidence=10.0,
             rationale=(
-                f'{len(failed)} accounting check(s) fail on the latest filing for '
+                f'{len(failed)} accounting check(s) fail on the filing used to value '
                 f'{symbol}, so the fair value of {fair_base:,.2f} cannot be trusted '
                 f'yet. Fix the extraction before acting.'
             ),
@@ -148,9 +153,28 @@ def derive_stance(
             evidence=[{'kind': 'check_failed', 'count': len(failed)}],
         )
 
-    methods = len({row.get('method') for row in valuations if row.get('method')})
+    # The composite is the average of the others, not a method of its own.
+    methods = {row['method'] for row in valuations if row.get('method')} - {'composite'}
+    if methods and 'earnings_power' not in methods:
+        return Stance(
+            symbol=symbol,
+            stance='watch',
+            confidence=10.0,
+            rationale=(
+                f'{symbol} has no positive earnings in the year being valued, so the fair '
+                f'value of {fair_base:,.2f} rests on {" and ".join(sorted(methods))} alone. '
+                f'That ignores the losses, so it is not a reason to buy or sell.'
+            ),
+            price=price,
+            fair_base=fair_base,
+            fair_low=fair_low,
+            fair_high=fair_high,
+            band=band,
+            evidence=[{'kind': 'no_positive_earnings'}],
+        )
+
     confidence = 50.0
-    confidence += 20 if methods >= 3 else 10 if methods >= 2 else 0
+    confidence += 20 if len(methods) >= 3 else 10 if len(methods) >= 2 else 0
     confidence += 15 if passed and not failed else 0
     confidence += 10 if has_thesis else 0
     # A degenerate range means every method agreed to the paisa, which in
@@ -170,7 +194,7 @@ def derive_stance(
     rationale = (
         f'Composite fair value {fair_base:,.2f} (range {fair_low:,.2f} – {fair_high:,.2f}) '
         f'against a price of {price:,.2f} leaves {upside * 100:+.1f}% — {band}. '
-        f'The price sits {direction} the base case, and {methods} valuation method(s) '
+        f'The price sits {direction} the base case, and {len(methods)} valuation method(s) '
         f'with {len(passed)} passing check(s) support the estimate.'
     )
 
@@ -202,35 +226,27 @@ def latest_price(db: Db, symbol: str) -> float | None:
         return None
 
 
-def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
-    valuations = db.select(
-        'valuations',
-        'method, fair_low, fair_base, fair_high, as_of',
-        user_id=f'eq.{user_id}',
-        company_symbol=f'eq.{symbol}',
-        order='as_of.desc',
-        limit=20,
-    )
-    # Only the newest as_of: a stale scenario from an earlier period would
-    # otherwise mix with the current one.
-    newest = valuations[0]['as_of'] if valuations else None
-    current = [row for row in valuations if row.get('as_of') == newest]
-
-    # document_checks has no symbol column; it belongs to a document.
-    document_ids = [
-        row['id']
-        for row in db.select(
-            'documents',
-            'id',
-            symbol=f'eq.{symbol}',
-            parse_state='eq.extracted',
-            limit=5,
-        )
-    ]
+def compute_for_symbol(
+    db: Db, user_id: str, symbol: str, *, as_of: str | None = None
+) -> Stance:
+    # Only the valuation and the checks for the period and filing in use today: a
+    # newer-dated valuation may come from a report since found to be part-year.
+    facts, period = latest_facts(db, user_id, symbol)
+    valuations: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
-    for document_id in document_ids:
-        checks.extend(
-            db.select('document_checks', 'status', document_id=f'eq.{document_id}', limit=50)
+    if facts:
+        valuations = db.select(
+            'valuations',
+            'method, fair_low, fair_base, fair_high, as_of',
+            user_id=f'eq.{user_id}',
+            company_symbol=f'eq.{symbol}',
+            as_of=f'eq.{as_of or period["period_end"]}',
+        )
+        checks = db.select(
+            'document_checks',
+            'status',
+            user_id=f'eq.{user_id}',
+            document_id=f'eq.{period["document_id"]}',
         )
     theses = db.select(
         'company_theses', 'id', user_id=f'eq.{user_id}', company_symbol=f'eq.{symbol}', limit=1
@@ -239,7 +255,7 @@ def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
     stance = derive_stance(
         symbol,
         price=latest_price(db, symbol),
-        valuations=current,
+        valuations=valuations,
         check_statuses=[row.get('status') or '' for row in checks],
         has_thesis=bool(theses),
     )
@@ -254,6 +270,11 @@ def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
             'validation': 'supported' if stance.stance != 'watch' else 'insufficient_filings',
             'rationale': stance.rationale,
             'filing_evidence': stance.evidence,
+            # Upserting over a model-written row must not leave its details behind.
+            'model': RULE_MODEL,
+            'channel_claims': [],
+            'youtube_doc_ids': [],
+            'filing_doc_ids': [],
             'generated_at': utc_now(),
         },
         on_conflict='user_id,symbol',
@@ -264,14 +285,19 @@ def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
 
 def compute_all(db: Db, settings: Settings, user_id: str | None = None) -> list[Stance]:
     owner = user_id or resolve_owner(db, settings)
-    symbols = sorted(
-        {
-            row['company_symbol']
-            for row in db.select_all('facts', 'company_symbol', user_id=f'eq.{owner}')
-        }
-    )
+    symbols = {
+        row['company_symbol']
+        for row in db.select_all('facts', 'company_symbol', user_id=f'eq.{owner}')
+    }
+    # A symbol whose facts were all removed still has its old stance on screen, so
+    # revisit those too. Stances a model wrote are not ours to replace here.
+    symbols |= {
+        row['symbol']
+        for row in db.select_all('holding_ai_stances', 'symbol, model', user_id=f'eq.{owner}')
+        if row.get('model') in (None, RULE_MODEL)
+    }
     stances = []
-    for symbol in symbols:
+    for symbol in sorted(symbols):
         try:
             stances.append(compute_for_symbol(db, owner, symbol))
         except Exception as exc:  # one symbol should not stop the sweep

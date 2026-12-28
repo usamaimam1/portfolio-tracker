@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ptw.documents import PermanentError
-from ptw.valuation import Assumptions, compute_valuation, equity, resolve_shares
+from ptw.valuation import Assumptions, compute_valuation, equity, in_rupees, resolve_shares
 
 
 def fact(line_item: str, value: float, unit: str = 'PKR_000') -> dict:
@@ -35,9 +35,13 @@ def values_of(facts: list[dict]) -> dict[str, float]:
     return {row['line_item']: float(row['value']) for row in facts}
 
 
+def rupees_of(facts: list[dict]) -> dict[str, float]:
+    return {row['line_item']: in_rupees(row) for row in facts}
+
+
 def test_share_count_comes_from_share_capital_when_eps_agrees():
     facts = FFC_FACTS
-    base = resolve_shares(values_of(facts), {row['line_item']: row for row in facts}, 10.0)
+    base = resolve_shares(rupees_of(facts), 10.0)
     assert base.source == 'share_capital/face_value'
     assert round(base.shares) == 1_423_108_600
     assert round(base.implied_eps or 0, 2) == 51.69
@@ -45,7 +49,7 @@ def test_share_count_comes_from_share_capital_when_eps_agrees():
 
 def test_wrong_face_value_falls_back_to_the_validated_eps():
     facts = FFC_FACTS
-    base = resolve_shares(values_of(facts), {row['line_item']: row for row in facts}, 5.0)
+    base = resolve_shares(rupees_of(facts), 5.0)
     assert base.source == 'profit_after_tax/eps'
     assert round(base.shares) == round(73_564_267_000 / 51.69)
 
@@ -106,3 +110,32 @@ def test_assumptions_change_the_range():
         FFC_FACTS, price=576.35, assumptions=Assumptions(required_return=0.20)
     )['rows'][-1]['fair_base']
     assert cheap > dear
+
+
+def fair_values(facts: list[dict]) -> dict[str, float]:
+    rows = compute_valuation(facts, price=576.35, assumptions=Assumptions())['rows']
+    return {row['method']: row['fair_base'] for row in rows}
+
+
+def test_fact_order_does_not_change_the_valuation():
+    """EPS is stored in PKR; read first, it used to set the unit for everything."""
+    eps_first = sorted(FFC_FACTS, key=lambda row: row['line_item'] != 'eps')
+    assert fair_values(eps_first) == pytest.approx(fair_values(FFC_FACTS))
+
+
+@pytest.mark.parametrize(('unit', 'per_thousand'), [('PKR', 1000.0), ('PKR_M', 0.001)])
+def test_the_unit_a_filing_is_printed_in_does_not_change_the_valuation(unit, per_thousand):
+    facts = [
+        row if row['line_item'] == 'eps'
+        else {**row, 'unit': unit, 'value': row['value'] * per_thousand}
+        for row in FFC_FACTS
+    ]
+    assert fair_values(facts) == pytest.approx(fair_values(FFC_FACTS))
+
+
+def test_a_loss_does_not_accept_a_wrong_face_value():
+    base = resolve_shares(
+        {'profit_after_tax': -1000.0, 'eps': -10.0, 'share_capital': 5000.0}, 10.0
+    )
+    assert base.source == 'profit_after_tax/eps'
+    assert base.shares == 100.0

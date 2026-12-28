@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ptw.documents import merge_facts
+import pytest
+
+from ptw.documents import PermanentError, handle_extract, merge_facts
 from ptw.memos import upsert_claims
 
 
@@ -73,6 +75,34 @@ def test_value_change_reopens_a_verified_fact():
     assert kept == 0
     assert db.updates[0]['values']['verification'] == 'needs_review'
     assert db.updates[0]['values']['verified_by'] is None
+
+
+def test_value_change_reopens_a_rejected_fact():
+    """Rejected facts are left out of valuations, so a corrected one needs another look."""
+    db = FakeDb({'facts': [fact('revenue', 100.0, 'rejected')]})
+    merge_facts(db, 'doc-1', 'user-1', [extracted('revenue', 200.0)])
+    assert db.updates[0]['values']['verification'] == 'needs_review'
+
+
+def test_reextracting_an_unsupported_report_removes_its_old_facts():
+    page = (
+        'Condensed Interim Statement of Profit or Loss\n'
+        'For the nine months ended March 31, 2026\n'
+        'Profit after taxation 500,000 400,000'
+    )
+    db = FakeDb(
+        {
+            'documents': [{'id': 'doc-1', 'symbol': 'XYZ', 'parse_state': 'extracted'}],
+            'document_pages': [{'page_no': 1, 'text': page}],
+            'facts': [fact('profit_after_tax', 500_000.0)],
+        }
+    )
+    job = {'payload': {'documentId': 'doc-1', 'requestedBy': 'user-1'}}
+    with pytest.raises(PermanentError, match='multi-period'):
+        handle_extract(db, None, job)
+
+    assert [row['table'] for row in db.deletes] == ['facts', 'document_checks']
+    assert 'multi-period' in db.updates[0]['values']['parse_error']
 
 
 def test_unverified_facts_are_not_reopened():

@@ -147,7 +147,7 @@ export function HoldingAiPanel({ symbol }: Props) {
           disabled={!!busy}
           onClick={() => void run('cross-check', () => crossCheckSymbol(symbol))}
         >
-          {busy === 'cross-check' ? 'Checking…' : 'Cross-check → stance'}
+          {busy === 'cross-check' ? 'Checking…' : 'Cross-check with AI'}
         </Button>
       </Stack>
 
