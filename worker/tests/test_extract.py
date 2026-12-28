@@ -432,7 +432,7 @@ def test_bare_taxation_label_is_read_as_a_current_liability():
     assert values['provision_for_taxation_liability'] == 9668355.0
 
 
-def test_six_month_reports_are_refused_rather_than_guessed():
+def test_six_month_reports_without_column_headings_are_refused():
     half_year = [
         {
             'page_no': 1,
@@ -445,7 +445,7 @@ def test_six_month_reports_are_refused_rather_than_guessed():
     ]
     result = extract.extract_statement_facts(half_year, symbol='FFC', document_id='doc-h1')
     assert result.facts == []
-    assert any('multi-period' in warning for warning in result.warnings)
+    assert any('year-to-date' in warning for warning in result.warnings)
 
 
 @pytest.mark.parametrize(

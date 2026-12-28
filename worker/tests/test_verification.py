@@ -98,11 +98,11 @@ def test_reextracting_an_unsupported_report_removes_its_old_facts():
         }
     )
     job = {'payload': {'documentId': 'doc-1', 'requestedBy': 'user-1'}}
-    with pytest.raises(PermanentError, match='multi-period'):
+    with pytest.raises(PermanentError, match='year-to-date'):
         handle_extract(db, None, job)
 
     assert [row['table'] for row in db.deletes] == ['facts', 'document_checks']
-    assert 'multi-period' in db.updates[0]['values']['parse_error']
+    assert 'year-to-date' in db.updates[0]['values']['parse_error']
 
 
 def test_unverified_facts_are_not_reopened():

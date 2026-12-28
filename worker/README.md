@@ -123,11 +123,17 @@ than passing silently.
 
 Known limits, by design:
 
-- Only two numeric columns are read. A six- or nine-month report prints the
-  quarter and the cumulative period side by side, so the extractor refuses those
-  documents (`needs_review`) instead of storing the wrong column, and removes any
-  facts an earlier version stored for them. Interim reports that do not say how
-  many months they cover are refused too.
+- A six- or nine-month report prints the quarter and the year to date side by side.
+  Only the latest quarter's profit statement is read, and only when the column
+  headings and the figures agree on which columns are the quarter (the year to date
+  must be the larger). Otherwise the document is refused (`needs_review`) and any
+  facts an earlier version stored for it are removed. Statements printed side by
+  side on one page are refused this way. Interim reports that do not say how many
+  months they cover are refused too.
+- The PDF text sometimes splits a number (`2 80,824,279`). It is joined when there
+  is only one way to read it; otherwise that line is left out.
+- Each statement is read from its first pages only. A line missing there stays
+  missing: it is not filled in from the notes or the group's accounts.
 - Quarterly reports are read from the same rules as annuals, including FFC's
   `CONDENSED INTERIM` headings and `(Rupees '000)` unit line.
 - A layout with no recognisable statement headings yields no facts, and the
