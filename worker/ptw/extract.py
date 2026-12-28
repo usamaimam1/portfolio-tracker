@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 'extract-v4'
+EXTRACTOR_VERSION = 'extract-v5'
 
 # --------------------------------------------------------------- statements
 # Headings vary by filer: "Condensed Interim", "Consolidated", "Unconsolidated",
@@ -543,8 +543,8 @@ def quarter_columns(text: str) -> tuple[int, int, int, int] | None:
     return None
 
 
-def quarter_rows(text: str) -> list[tuple[str, str, float]] | None:
-    """(line item, label, value) for the latest quarter, or None when unproven.
+def quarter_rows(text: str) -> list[tuple[str, str, float, float, float]] | None:
+    """(line item, label, quarter, year to date, last year to date), or None if unproven.
 
     The headings and the revenue figures must agree on which columns are the
     quarter: a year to date is always larger than the quarter inside it. Cost of sales
@@ -589,13 +589,98 @@ def quarter_rows(text: str) -> list[tuple[str, str, float]] | None:
         return None
     if net_unreadable:
         rows.pop('revenue', None)  # only the gross figure was read
-    return [(key, label, numbers[quarter]) for key, (label, numbers) in rows.items()]
+    return [
+        (key, label, numbers[quarter], numbers[to_date], numbers[last_to_date])
+        for key, (label, numbers) in rows.items()
+    ]
 
 
 def is_net_revenue(key: str, label: str) -> bool:
     """Filers may print gross sales, then adjustments, then the net figure we want."""
     net = r'net (?:sales|turnover|revenue)\b|revenue and tariff adjustment\b'
     return key == 'revenue' and bool(re.match(net, label, re.I))
+
+
+YEAR_TO_DATE_ITEMS = ('profit_after_tax', 'revenue', 'markup_earned', 'eps')
+UNIT_SCALE = {'PKR': 1.0, 'PKR_000': 1_000.0, 'PKR_M': 1_000_000.0}
+
+
+def months_covered(text: str) -> int | None:
+    """6 or 9, from the title and column headings of a quarter-and-cumulative page."""
+    head = '\n'.join((text or '').splitlines()[:14])
+    nine = re.search(r'\b(?:nine|9)[- ]months?\b', head, re.I)
+    six = re.search(r'\b(?:six|6)[- ]months?\b|\bhalf[- ]year\b', head, re.I)
+    if bool(nine) == bool(six):
+        return None
+    return 9 if nine else 6
+
+
+def two_columns(text: str, statement: str) -> dict[str, tuple[float, float]]:
+    """This year's and last year's value of each line, where exactly two are printed."""
+    if SPLIT_DIGITS.search(text or ''):
+        return {}  # a split number could pass for a smaller one
+    found: dict[str, tuple[float, float]] = {}
+    for label, values in iter_statement_rows(text):
+        key = match_line_item(label, statement)
+        third = label.split()[-1:] and _is_value(label.split()[-1])
+        if key and key not in found and len(values) == 2 and not third:
+            found[key] = (values[0], values[1])
+    return found
+
+
+def nearby_equity(
+    pages: list[dict[str, Any]], segments: dict[int, str], page_no: int
+) -> tuple[float, int] | None:
+    """Total equity from the balance sheet closest to a profit statement, and its page."""
+    balance_sheets = sorted(
+        (page for page in pages if segments.get(int(page['page_no'])) == 'BS'),
+        key=lambda page: abs(int(page['page_no']) - page_no),
+    )
+    for page in balance_sheets:
+        number = int(page['page_no'])
+        if abs(number - page_no) > MAX_STATEMENT_GAP:
+            break
+        equity = proven_equity(page.get('text') or '')
+        if equity is not None:
+            return equity, number
+    return None
+
+
+def year_to_date(
+    pages: list[dict[str, Any]],
+    segments: dict[int, str],
+    profit_page: dict[str, Any],
+    printed: dict[str, tuple[float, float]],
+    unit: str,
+    months: int | None,
+) -> dict[str, Any] | None:
+    """What a last-12-months valuation needs from an interim report, in rupees."""
+    if not months or 'profit_after_tax' not in printed:
+        return None
+    page_no, scale = int(profit_page['page_no']), UNIT_SCALE[unit]
+    figures: dict[str, dict[str, float | int]] = {}
+    for key in YEAR_TO_DATE_ITEMS:
+        if key in printed:
+            by = 1.0 if key == 'eps' else scale
+            current, prior = printed[key]
+            figures[key] = {'current': current * by, 'prior': prior * by, 'page_no': page_no}
+
+    # A cash flow statement always covers the year to date, never the quarter alone.
+    for page in pages:
+        number = int(page['page_no'])
+        if segments.get(number) != 'CF' or not 0 < number - page_no <= MAX_STATEMENT_GAP:
+            continue
+        paid = two_columns(page.get('text') or '', 'CF').get('dividends_paid')
+        if paid:
+            figures['dividends_paid'] = {
+                'current': paid[0] * scale, 'prior': paid[1] * scale, 'page_no': number,
+            }
+            break
+
+    equity = nearby_equity(pages, segments, page_no)
+    if equity:
+        figures['total_equity'] = {'current': equity[0] * scale, 'page_no': equity[1]}
+    return {'months': months, 'figures': figures}
 
 
 @dataclass
@@ -606,6 +691,8 @@ class ExtractResult:
     warnings: list[str]
     # Set when the report was read but covers a period this reader cannot store.
     unsupported: str | None = None
+    # {'months': 3 | 6 | 9, 'figures': {...}}, for interim reports only.
+    year_to_date: dict[str, Any] | None = None
 
 
 def extract_statement_facts(
@@ -664,9 +751,18 @@ def extract_statement_facts(
                     'verification': 'auto',
                     'extractor_version': EXTRACTOR_VERSION,
                 }
-                for key, label, value in rows
+                for key, label, value, _to_date, _last_to_date in rows
             ]
-            return ExtractResult(facts=facts, unit=unit, period_end=period_end, warnings=warnings)
+            printed = {key: (to_date, last) for key, _, _, to_date, last in rows}
+            return ExtractResult(
+                facts=facts,
+                unit=unit,
+                period_end=period_end,
+                warnings=warnings,
+                year_to_date=year_to_date(
+                    pages, segments, page, printed, unit, months_covered(page.get('text') or '')
+                ),
+            )
 
     if unsupported:
         warnings.append(unsupported)
@@ -725,29 +821,32 @@ def extract_statement_facts(
 
     profit = next((fact for fact in facts if fact['line_item'] == 'profit_after_tax'), None)
     if profit:
-        nearby = sorted(
-            (page for page in pages if segments.get(int(page['page_no'])) == 'BS'),
-            key=lambda page: abs(int(page['page_no']) - profit['page_no']),
-        )
-        for page in nearby:
-            page_no = int(page['page_no'])
-            if abs(page_no - profit['page_no']) > MAX_STATEMENT_GAP:
-                break
-            equity = proven_equity(page.get('text') or '')
-            if equity is not None:
-                facts.append(
-                    {
-                        **profit,
-                        'statement': 'BS',
-                        'line_item': 'total_equity',
-                        'value': equity,
-                        'page_no': page_no,
-                        'label_raw': 'Total equity (proven against the balance sheet total)',
-                    }
-                )
-                break
+        equity = nearby_equity(pages, segments, profit['page_no'])
+        if equity:
+            facts.append(
+                {
+                    **profit,
+                    'statement': 'BS',
+                    'line_item': 'total_equity',
+                    'value': equity[0],
+                    'page_no': equity[1],
+                    'label_raw': 'Total equity (proven against the balance sheet total)',
+                }
+            )
 
-    return ExtractResult(facts=facts, unit=unit, period_end=period_end, warnings=warnings)
+    to_date = None
+    if profit and period_kind == 'Q':
+        profit_page = next(page for page in pages if int(page['page_no']) == profit['page_no'])
+        printed = two_columns(profit_page.get('text') or '', 'IS')
+        to_date = year_to_date(pages, segments, profit_page, printed, unit, 3)
+
+    return ExtractResult(
+        facts=facts,
+        unit=unit,
+        period_end=period_end,
+        warnings=warnings,
+        year_to_date=to_date,
+    )
 
 
 # ---------------------------------------------------------------- validation

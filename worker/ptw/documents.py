@@ -408,6 +408,9 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
         pages, symbol=doc.get('symbol') or 'UNKNOWN', document_id=document_id
     )
 
+    # Replaced on every run, so a report that stops being readable leaves nothing behind.
+    db.delete('year_to_date', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
+
     if result.unsupported:
         # An earlier version may have stored this report under the wrong period.
         # Those facts are wrong by definition, so do not leave them to be valued.
@@ -438,6 +441,19 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
         fact['user_id'] = owner
 
     kept, reset, removed = merge_facts(db, document_id, owner, result.facts)
+
+    if result.year_to_date:
+        db.insert(
+            'year_to_date',
+            {
+                'document_id': document_id,
+                'user_id': owner,
+                'company_symbol': result.facts[0]['company_symbol'],
+                'period_end': result.period_end.isoformat(),
+                'extractor_version': result.facts[0]['extractor_version'],
+                **result.year_to_date,
+            },
+        )
 
     db.delete('document_checks', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
     if checks:

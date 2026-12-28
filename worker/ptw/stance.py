@@ -22,7 +22,7 @@ from . import reference
 from .config import Settings
 from .db import Db
 from .documents import resolve_owner, utc_now
-from .facts import latest_facts
+from .facts import profit_covered, valuation_basis
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def derive_stance(
     failed = [status for status in check_statuses or [] if status == 'fail']
     if failed:
         return watch(
-            f'{len(failed)} accounting check(s) fail on the filing used to value {symbol}, '
+            f'{len(failed)} accounting check(s) fail on the reports used to value {symbol}, '
             f'so its fair value cannot be trusted yet. Fix the extraction before acting.',
             'check_failed',
         )
@@ -169,9 +169,9 @@ def compute_for_symbol(
 ) -> Stance:
     now = datetime.now(timezone.utc)
     price, problems = latest_price(db, symbol, now)
-    # Only the valuation and the checks for the period and filing in use today: a
+    # Only the valuation and the checks for the period and filings in use today: a
     # newer-dated valuation may come from a report since found to be part-year.
-    facts, period = latest_facts(db, user_id, symbol)
+    facts, period = valuation_basis(db, user_id, symbol)
     valuations: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     if facts:
@@ -182,22 +182,26 @@ def compute_for_symbol(
             company_symbol=f'eq.{symbol}',
             as_of=f'eq.{as_of or period["period_end"]}',
         )
-        checks = db.select(
-            'document_checks',
-            'status',
-            user_id=f'eq.{user_id}',
-            document_id=f'eq.{period["document_id"]}',
-        )
+        for document_id in period['documents']:
+            checks += db.select(
+                'document_checks',
+                'status',
+                user_id=f'eq.{user_id}',
+                document_id=f'eq.{document_id}',
+            )
         published = db.select('company_reference', '*', symbol=f'eq.{symbol}', limit=1)
-        if not valuations and any(f['line_item'] == 'eps' and f['value'] <= 0 for f in facts):
-            reason = 'its latest full year was a loss'
+        profit = profit_covered(facts, period)
+        if not valuations and profit is not None and profit <= 0:
+            span = 'last 12 months were' if period['interim'] else 'latest full year was'
+            reason = f'its {span} a loss'
         composite = next((row for row in valuations if row['method'] == 'composite'), {})
         problems += reference.problems(
             published[0] if published else None,
             facts=facts,
-            year=int(str(period['period_end'])[:4]),
+            year=int(str(period['annual_end'])[:4]),
             shares=(composite.get('inputs') or {}).get('shares'),
             now=now,
+            interim=period['interim'],
         )
 
     stance = derive_stance(

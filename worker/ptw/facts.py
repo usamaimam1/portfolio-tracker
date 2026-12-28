@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from .db import Db
@@ -53,3 +54,66 @@ def latest_facts(db: Db, user_id: str, symbol: str) -> tuple[list[dict[str, Any]
         'period_kind': 'A',
         'document_id': document_id,
     }
+
+
+def valuation_basis(
+    db: Db, user_id: str, symbol: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The latest full year's facts, and the period a valuation should cover.
+
+    When a later interim report gives this year's and last year's year to date, the
+    period is the 12 months to that report and `interim` holds its figures.
+    """
+    facts, period = latest_facts(db, user_id, symbol)
+    if not facts:
+        return [], {}
+    interim = _latest_interim(db, user_id, symbol, str(period['period_end']))
+    documents = [period['document_id']]
+    if interim:
+        documents.append(interim['document_id'])
+    return facts, {
+        'period_end': interim['period_end'] if interim else period['period_end'],
+        'annual_end': period['period_end'],
+        'documents': documents,
+        'interim': interim,
+    }
+
+
+def _latest_interim(
+    db: Db, user_id: str, symbol: str, annual_end: str
+) -> dict[str, Any] | None:
+    start = date.fromisoformat(annual_end)
+    rows = db.select(
+        'year_to_date',
+        'document_id, period_end, months, figures',
+        user_id=f'eq.{user_id}',
+        company_symbol=f'eq.{symbol}',
+        order='period_end.desc,document_id.asc',
+    )
+    for row in sorted(rows, key=lambda row: str(row['period_end']), reverse=True):
+        end = date.fromisoformat(str(row['period_end']))
+        # It must start where the full year stopped, or months would be missed or
+        # counted twice.
+        if (end.year - start.year) * 12 + end.month - start.month != row['months']:
+            continue
+        rejected = db.select(
+            'facts',
+            'id',
+            user_id=f'eq.{user_id}',
+            source_document_id=f"eq.{row['document_id']}",
+            line_item='eq.profit_after_tax',
+            verification='eq.rejected',
+            limit=1,
+        )
+        if not rejected:
+            return row
+    return None
+
+
+def profit_covered(facts: list[dict[str, Any]], period: dict[str, Any]) -> float | None:
+    """Profit in rupees over the period `valuation_basis` chose."""
+    profit = next((in_rupees(f) for f in facts if f['line_item'] == 'profit_after_tax'), None)
+    if profit is None or not period['interim']:
+        return profit
+    to_date = period['interim']['figures']['profit_after_tax']
+    return profit + to_date['current'] - to_date['prior']

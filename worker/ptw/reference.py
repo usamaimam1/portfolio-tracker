@@ -32,7 +32,8 @@ UNIT_ERROR = 50
 # One newer quarter is normal; two means the annual figures are half a year old.
 MAX_NEWER_QUARTERS = 1
 
-ANNUAL_ROWS = {'Sales': 'sales', 'Profit after Taxation': 'profit', 'EPS': 'eps'}
+QUARTER = r'Q[1-4] \d{4}'
+ROWS = {'Sales': 'sales', 'Profit after Taxation': 'profit', 'EPS': 'eps'}
 
 
 def _text(fragment: str) -> str:
@@ -66,27 +67,32 @@ def _panel(section: str, name: str) -> tuple[list[str], dict[str, list[str]]]:
     return headings, rows
 
 
-def parse_company_page(page: str) -> dict[str, Any]:
-    start = page.find('id="financials"')
-    section = page[start:] if start >= 0 else ''
-    years, rows = _panel(section, 'Annual')
-    annual: dict[str, dict[str, float]] = {}
-    for index, year in enumerate(years):
+def _figures(section: str, name: str, heading: str) -> dict[str, dict[str, float]]:
+    """Sales, profit and EPS per column whose heading matches."""
+    columns, rows = _panel(section, name)
+    found: dict[str, dict[str, float]] = {}
+    for index, column in enumerate(columns):
         figures = {}
-        for label, key in ANNUAL_ROWS.items():
+        for label, key in ROWS.items():
             cells = rows.get(label, [])
             value = _number(cells[index]) if index < len(cells) else None
             if value is not None:
                 figures[key] = value
-        if re.fullmatch(r'\d{4}', year) and figures:
-            annual[year] = figures
+        if re.fullmatch(heading, column) and figures:
+            found[column] = figures
+    return found
 
+
+def parse_company_page(page: str) -> dict[str, Any]:
+    start = page.find('id="financials"')
+    section = page[start:] if start >= 0 else ''
     quarters, _rows = _panel(section, 'Quarterly')
     shares = re.search(r'>Shares</div>\s*<div class="stats_value">([\d,]+)<', page)
     return {
         'shares': _number(shares.group(1)) if shares else None,
-        'annual': annual,
-        'quarters': [label for label in quarters if re.fullmatch(r'Q[1-4] \d{4}', label)],
+        'annual': _figures(section, 'Annual', r'\d{4}'),
+        'quarterly': _figures(section, 'Quarterly', QUARTER),
+        'quarters': [label for label in quarters if re.fullmatch(QUARTER, label)],
     }
 
 
@@ -105,7 +111,8 @@ def refresh(db: Db, session: requests.Session, symbol: str) -> None:
     now = datetime.now(timezone.utc)
     try:
         rows = db.select('company_reference', '*', symbol=f'eq.{symbol}', limit=1)
-        if is_fresh(rows[0] if rows else None, now):
+        # A copy from before quarterly figures were kept is fetched again.
+        if rows and is_fresh(rows[0], now) and rows[0].get('quarterly'):
             return
         response = session.get(
             COMPANY_URL.format(symbol=symbol), headers=psx.PSX_HEADERS, timeout=30
@@ -136,6 +143,7 @@ def problems(
     year: int,
     shares: float | None,
     now: datetime,
+    interim: dict[str, Any] | None = None,
 ) -> list[str]:
     """Reasons the valued figures should not be acted on, most serious first."""
     if not row or not is_fresh(row, now):
@@ -161,14 +169,19 @@ def problems(
         found.append(f'PSX has no {year} results to confirm its figures against')
     else:
         ours = {fact['line_item']: in_rupees(fact) for fact in facts}
-        if 'eps' not in ours or 'eps' not in published:
+        if interim:
+            # Per-share figures use today's share count, checked above. An old year's
+            # EPS may predate a split, so the profit itself has to be confirmed.
+            if 'profit_after_tax' not in ours or 'profit' not in published:
+                found.append(f'its {year} profit could not be confirmed against PSX')
+        elif 'eps' not in ours or 'eps' not in published:
             found.append(f'its {year} EPS could not be confirmed against PSX')
         for item, key, scale, label in (
             ('revenue', 'sales', 1000.0, 'revenue'),
             ('profit_after_tax', 'profit', 1000.0, 'profit'),
             ('eps', 'eps', 1.0, 'EPS'),
         ):
-            if item not in ours or key not in published:
+            if item not in ours or key not in published or (interim and item == 'eps'):
                 continue
             expected = float(published[key]) * scale
             if _differs(ours[item], expected, FIGURE_TOLERANCE):
@@ -176,10 +189,45 @@ def problems(
                     f'{label} for {year} is {ours[item]:,.2f} here but {expected:,.2f} on PSX'
                 )
 
+    quarters_used = interim['months'] // 3 if interim else 0
+    if interim:
+        found += _year_to_date_problems(row, interim, year + 1, quarters_used)
+
     newer_years = [int(label) for label in row.get('annual') or {} if int(label) > year]
-    newer_quarters = [q for q in row.get('quarters') or [] if int(q.split()[1]) > year]
+    # PSX names quarters by the year in which the financial year ends.
+    used = (year + 1, quarters_used) if interim else (year, 4)
+    newer_quarters = [
+        q for q in row.get('quarters') or [] if (int(q.split()[1]), int(q[1])) > used
+    ]
     if newer_years:
         found.append(f'full-year {max(newer_years)} results are out but not used yet')
     elif len(newer_quarters) > MAX_NEWER_QUARTERS:
         found.append(f'{len(newer_quarters)} newer quarters are out but not used yet')
+    return found
+
+
+def _year_to_date_problems(
+    row: dict[str, Any], interim: dict[str, Any], year: int, quarters: int
+) -> list[str]:
+    """Compare the year to date with the sum of the quarters PSX published."""
+    published = row.get('quarterly') or {}
+    labels = [f'Q{number} {year}' for number in range(1, quarters + 1)]
+    found = []
+    for item, key in (('profit_after_tax', 'profit'), ('revenue', 'sales')):
+        theirs = [published.get(label, {}).get(key) for label in labels]
+        ours = interim['figures'].get(item, {}).get('current')
+        if ours is None or None in theirs:
+            if key == 'profit':
+                found.append(
+                    f'its profit for the first {interim["months"]} months of {year} could '
+                    f'not be confirmed against PSX'
+                )
+            continue
+        expected = sum(theirs) * 1000.0
+        if _differs(ours, expected, FIGURE_TOLERANCE):
+            label = 'profit' if key == 'profit' else 'revenue'
+            found.append(
+                f'{label} for the first {interim["months"]} months of {year} is '
+                f'{ours:,.0f} here but {expected:,.0f} on PSX'
+            )
     return found

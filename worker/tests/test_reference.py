@@ -65,7 +65,9 @@ def test_the_page_is_read_with_brackets_as_negatives():
 
 
 def test_a_page_without_financials_gives_nothing():
-    assert parse_company_page('<html></html>') == {'shares': None, 'annual': {}, 'quarters': []}
+    assert parse_company_page('<html></html>') == {
+        'shares': None, 'annual': {}, 'quarterly': {}, 'quarters': [],
+    }
 
 
 def test_matching_figures_raise_nothing():
@@ -135,9 +137,14 @@ class OneRowDb:
 
 def test_a_recent_copy_is_not_fetched_again():
     session = Session()
-    fresh = {'fetched_at': datetime.now(timezone.utc).isoformat()}
+    fresh = {
+        'fetched_at': datetime.now(timezone.utc).isoformat(), 'quarterly': {'Q1 2027': {}},
+    }
     reference.refresh(OneRowDb([fresh]), session, 'MTL')
     assert session.calls == 0
+
+    reference.refresh(OneRowDb([{**fresh, 'quarterly': {}}]), session, 'MTL')
+    assert session.calls == 1  # stored before quarterly figures were kept
 
 
 def test_a_fetched_page_is_stored_and_a_failure_is_not_fatal():

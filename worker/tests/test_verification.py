@@ -101,7 +101,9 @@ def test_reextracting_an_unsupported_report_removes_its_old_facts():
     with pytest.raises(PermanentError, match='year-to-date'):
         handle_extract(db, None, job)
 
-    assert [row['table'] for row in db.deletes] == ['facts', 'document_checks']
+    assert [row['table'] for row in db.deletes] == [
+        'year_to_date', 'facts', 'document_checks',
+    ]
     assert 'year-to-date' in db.updates[0]['values']['parse_error']
 
 

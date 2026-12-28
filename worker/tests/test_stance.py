@@ -100,6 +100,9 @@ class FilterDb:
                 if condition.startswith('eq.'):
                     if str(row.get(column)) != condition[3:]:
                         return False
+                elif condition.startswith('gt.'):
+                    if not str(row.get(column)) > condition[3:]:
+                        return False
                 elif condition.startswith('not.in.('):
                     if str(row.get(column)) in condition[8:-1].split(','):
                         return False

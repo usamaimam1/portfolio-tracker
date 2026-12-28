@@ -60,7 +60,7 @@ objects, and page text on behalf of every user.
 | `python -m ptw youtube --limit 4` | Register videos and queue transcript fetching |
 | `python -m ptw transcript <document-id>` | Fetch one transcript without the queue |
 | `python -m ptw claims <document-id>` | Extract claims from one transcript |
-| `python -m ptw value FFC` | Compute fair-value scenarios from the latest annual facts |
+| `python -m ptw value FFC` | Compute fair-value scenarios from the last 12 months, or the latest full year |
 | `python -m ptw thesis FFC` | Write the research note from those numbers |
 | `python -m ptw stance FFC` | Derive a buy/hold/sell stance from the valuation and price |
 | `python -m ptw stance` | Recompute the stance for every symbol with facts |
@@ -188,8 +188,14 @@ points; revisit it when yields move. Set the middles with `VALUATION_REQUIRED_RE
 and `VALUATION_GROWTH`, or per run. Every row stores its cases, the assumptions, the
 share count and **the ids of the facts it used** in `inputs`.
 
-- **The latest full year is the base.** A newer quarter is ignored: valuing on one
-  quarter's EPS would make almost any stock look cheap.
+- **The base is the last 12 months** when an interim report later than the latest full
+  year is stored: full year + this year to date − the same months of last year. Both
+  year-to-date figures come from that one interim report (`year_to_date`), which must
+  start where the full year ended. Otherwise the latest full year is the base. A single
+  quarter is never valued on its own.
+- Earnings per share use the share count implied by the newer report, so a split, bonus
+  or new issue does not distort them. Equity comes from the newer report when it can be
+  proven there. Dividends count only when both periods' payments were read.
 - **The composite is the middle of all cases**, with the top and bottom tenth left
   out of its range.
 
@@ -208,7 +214,9 @@ Anything else is `watch`, with the reason. That includes a failed accounting che
 price more than 7 days old, and any disagreement with the PSX company page
 (`company_reference`, refreshed when older than 7 days): a share count more than 5%
 apart (a split or bonus), revenue, profit or EPS more than 2% apart, a newer full
-year, or two newer quarters. Those figures only block a stance, never feed one. A
+year, or two newer quarters. For the last 12 months, the full year and the year to date
+(against the sum of PSX's quarters) are each checked; last year's part of the
+calculation has no second source. Those figures only block a stance, never feed one. A
 calculated stance is stored with `model = 'rules'`, and the app's AI cross-check
 never overwrites it; its opinion is kept as a note.
 

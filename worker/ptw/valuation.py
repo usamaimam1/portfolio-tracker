@@ -19,13 +19,16 @@ from . import reference, stance
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
-from .facts import in_rupees, latest_facts
+from .facts import in_rupees, latest_facts, valuation_basis
 
 log = logging.getLogger(__name__)
 
 FACE_VALUE_DEFAULT = 10.0
 # Below this share of earnings, dividends say little about what a company is worth.
 MIN_PAYOUT = 0.5
+# EPS is printed to the paisa, so a small one is too rounded to give a share count.
+MIN_EPS_FOR_SHARES = 0.5
+EPS_ROUNDING = 0.0051
 
 
 @dataclass
@@ -113,6 +116,52 @@ def equity(values: dict[str, float]) -> float | None:
     return total - liabilities
 
 
+def last_twelve_months(
+    facts: list[dict[str, Any]], interim: dict[str, Any], face_value: float
+) -> list[dict[str, Any]]:
+    """The facts for the 12 months to an interim report, in rupees.
+
+    Full year + this year to date - the same months of last year. Earnings per share
+    divide by today's share count, so a split or bonus issue does not distort them.
+    """
+    values = {row['line_item']: in_rupees(row) for row in facts}
+    ids = {row['line_item']: row['id'] for row in facts}
+    figures = interim['figures']
+    if 'profit_after_tax' not in values:
+        raise PermanentError('facts have no profit after tax — run extraction first')
+
+    def rolled(item: str) -> float | None:
+        if item not in values or 'prior' not in figures.get(item, {}):
+            return None
+        return values[item] + figures[item]['current'] - figures[item]['prior']
+
+    current_eps = figures.get('eps', {}).get('current')
+    if current_eps is not None and abs(current_eps) >= MIN_EPS_FOR_SHARES:
+        # The year-end count only stands if it gives this EPS to the paisa: shares
+        # issued since then change it.
+        current_profit = figures['profit_after_tax']['current']
+        shares = values.get('share_capital', 0.0) / face_value
+        if not shares or abs(current_profit / shares - current_eps) > EPS_ROUNDING:
+            shares = current_profit / current_eps
+    else:
+        shares = resolve_shares(values, face_value).shares
+
+    profit = rolled('profit_after_tax')
+    items = {
+        'profit_after_tax': profit,
+        'eps': profit / shares,
+        'revenue': rolled('revenue'),
+        # Without this year's payments the last 12 months' dividends are unknown.
+        'dividends_paid': rolled('dividends_paid'),
+        'total_equity': figures.get('total_equity', {}).get('current') or equity(values),
+    }
+    return [
+        {'id': ids.get(item), 'line_item': item, 'value': value, 'unit': 'PKR'}
+        for item, value in items.items()
+        if value is not None
+    ]
+
+
 def compute_valuation(
     facts: list[dict[str, Any]],
     *,
@@ -143,7 +192,7 @@ def compute_valuation(
     )
 
     if eps <= 0:
-        raise PermanentError('no positive earnings in the year being valued')
+        raise PermanentError('no positive earnings in the 12 months being valued')
 
     # Growth has to be paid for out of profit: a company earning 20% on its equity
     # must keep a quarter of its earnings to grow 5%. Without a balance sheet that
@@ -250,7 +299,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         raise PermanentError('value_company job has no symbol')
 
     owner = resolve_owner(db, settings, payload)
-    facts, period = latest_facts(db, owner, symbol)
+    facts, period = valuation_basis(db, owner, symbol)
     if not facts:
         raise PermanentError(f'no facts for {symbol} — extract a filing first')
 
@@ -265,7 +314,14 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         'company_symbol': f'eq.{symbol}',
         'as_of': f'eq.{as_of}',
     }
+    if not payload.get('asOf'):
+        # The app shows the newest valuation. One dated later than today's basis comes
+        # from a report that has since been withdrawn.
+        db.delete('valuations', {**existing, 'as_of': f'gt.{as_of}'})
     try:
+        interim = period['interim']
+        if interim:
+            facts = last_twelve_months(facts, interim, assumptions.face_value)
         result = compute_valuation(facts, price=latest_price(db, symbol), assumptions=assumptions)
     except PermanentError as exc:
         # The facts no longer support a valuation (a reviewer rejected the profit,
@@ -274,6 +330,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         stance.compute_for_symbol(db, owner, symbol, as_of=as_of, reason=str(exc))
         raise
 
+    basis = f"{'last 12 months' if interim else 'full year'} to {period['period_end']}"
     db.delete('valuations', existing)
     db.insert(
         'valuations',
@@ -287,8 +344,8 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
                 'fair_base': round(row['fair_base'], 2),
                 'fair_high': round(row['fair_high'], 2),
                 'currency': 'PKR',
-                'inputs': row['inputs'],
-                'notes': row['notes'],
+                'inputs': {**row['inputs'], 'basis': {**period, 'label': basis}},
+                'notes': f"{basis}: {row['notes']}",
             }
             for row in result['rows']
         ],
@@ -316,6 +373,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         'stance': stance_note,
         'symbol': symbol,
         'asOf': as_of,
+        'basis': basis,
         'price': result['price'],
         'fairLow': round(result['rows'][-1]['fair_low'], 2),
         'fairBase': round(result['rows'][-1]['fair_base'], 2),
@@ -338,6 +396,7 @@ __all__ = [
     'compute_valuation',
     'equity',
     'handle_value',
+    'last_twelve_months',
     'latest_facts',
     'latest_price',
     'resolve_shares',
