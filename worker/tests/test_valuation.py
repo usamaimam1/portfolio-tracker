@@ -58,30 +58,82 @@ def test_equity_is_derived_from_the_balance_sheet_identity():
     assert equity(values_of(FFC_FACTS)) == 135_583_525.0
 
 
-def test_three_methods_and_a_composite():
-    result = compute_valuation(FFC_FACTS, price=576.35, assumptions=Assumptions())
-    methods = [row['method'] for row in result['rows']]
-    assert methods == ['earnings_power', 'ddm', 'book_value', 'composite']
-
-    by_method = {row['method']: row for row in result['rows']}
-    assert round(by_method['earnings_power']['fair_base'], 2) == round(51.69 / 0.16, 2)
-    assert round(by_method['book_value']['fair_base'], 1) == round(
-        135_583_525.0 * 1000 / 1_423_108_600 * 1.2, 1
+def test_growth_is_paid_for_out_of_earnings():
+    """FFC earns 54% on equity, so 6% growth costs 11% of its profit."""
+    result = compute_valuation(
+        FFC_FACTS, price=576.35, assumptions=Assumptions(return_spread=0, growth_spread=0)
     )
+    earnings = result['rows'][0]
+    roe = 73_564_267 / 135_583_525
+    expected = 51.69 * (1 - 0.06 / roe) * 1.06 / (0.17 - 0.06)
+    assert earnings['method'] == 'earnings_power'
+    assert earnings['fair_base'] == pytest.approx(expected)
 
-    composite = by_method['composite']
-    assert composite['fair_low'] <= composite['fair_base'] <= composite['fair_high']
-    # The range is the disagreement between methods, not the union of scenarios.
-    assert composite['fair_low'] == min(row['fair_base'] for row in result['rows'][:-1])
-    assert composite['fair_high'] == max(row['fair_base'] for row in result['rows'][:-1])
+
+def test_growth_a_company_cannot_fund_is_not_counted():
+    """At a 4% return on equity, assuming 6% growth would invent value."""
+    facts = [
+        {**row, 'value': 1_800_000_000.0 + 301_901_608.0}
+        if row['line_item'] == 'total_equity_and_liabilities' else row
+        for row in FFC_FACTS
+    ]
+    result = compute_valuation(
+        facts, price=576.35, assumptions=Assumptions(return_spread=0, growth_spread=0)
+    )
+    assert result['rows'][0]['fair_base'] == pytest.approx(51.69 / 0.17)
 
 
-def test_composite_records_every_input_it_used():
-    result = compute_valuation(FFC_FACTS, price=576.35, assumptions=Assumptions())
-    composite = result['rows'][-1]
+def test_dividends_cannot_exceed_what_growth_leaves_affordable():
+    """FFC pays out 95%; growing 6% as well would need more than it earns."""
+    rows = {
+        row['method']: row
+        for row in compute_valuation(FFC_FACTS, price=None, assumptions=Assumptions())['rows']
+    }
+    assert rows['ddm']['fair_high'] <= rows['earnings_power']['fair_high'] + 0.01
+
+
+def test_a_small_dividend_is_not_used_to_value_a_company():
+    facts = [
+        {**row, 'value': -7_000_000.0} if row['line_item'] == 'dividends_paid' else row
+        for row in FFC_FACTS
+    ]
+    rows = compute_valuation(facts, price=None, assumptions=Assumptions())['rows']
+    assert [row['method'] for row in rows] == ['earnings_power', 'composite']
+
+
+@pytest.mark.parametrize(
+    ('change', 'message'),
+    [
+        ({'eps': -5.0, 'profit_after_tax': -7_000_000.0}, 'no positive earnings'),
+        ({'total_liabilities': 500_000_000.0}, 'no positive equity'),
+    ],
+)
+def test_a_company_that_cannot_be_valued_says_why(change, message):
+    facts = [{**row, 'value': change.get(row['line_item'], row['value'])} for row in FFC_FACTS]
+    with pytest.raises(PermanentError, match=message):
+        compute_valuation(facts, price=None, assumptions=Assumptions())
+
+
+def test_unknown_liabilities_are_not_treated_as_no_equity():
+    facts = [row for row in FFC_FACTS if row['line_item'] != 'total_liabilities']
+    with pytest.raises(PermanentError, match='neither total equity'):
+        compute_valuation(facts, price=None, assumptions=Assumptions())
+
+
+def test_printed_equity_is_enough_without_total_liabilities():
+    facts = [row for row in FFC_FACTS if row['line_item'] != 'total_liabilities']
+    facts.append(fact('total_equity', 135_583_525.0))
+    assert fair_values(facts) == pytest.approx(fair_values(FFC_FACTS))
+
+
+def test_composite_records_every_case_and_input():
+    rows = compute_valuation(FFC_FACTS, price=576.35, assumptions=Assumptions())['rows']
+    composite = rows[-1]
+    assert [row['method'] for row in rows] == ['earnings_power', 'ddm', 'composite']
+    assert len(composite['inputs']['cases']) == 18
+    assert composite['fair_low'] < composite['fair_base'] < composite['fair_high']
     assert composite['inputs']['shares'] == 1_423_108_600
-    assert composite['inputs']['assumptions']['required_return'] == 0.16
-    assert set(composite['inputs']['methods']) == {'earnings_power', 'ddm', 'book_value'}
+    assert composite['inputs']['assumptions']['required_return'] == 0.17
 
 
 def test_no_dividends_means_no_ddm_row():

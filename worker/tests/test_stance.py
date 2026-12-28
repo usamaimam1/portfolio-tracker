@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -12,109 +13,75 @@ from ptw.facts import latest_facts
 from ptw.stance import RULE_MODEL, compute_all, compute_for_symbol, derive_stance
 from ptw.valuation import handle_value
 
-VALUATIONS = [
-    {'method': 'earnings_power', 'fair_low': 287.0, 'fair_base': 323.0, 'fair_high': 369.0},
-    {'method': 'ddm', 'fair_low': 366.0, 'fair_base': 471.0, 'fair_high': 654.0},
-    {'method': 'book_value', 'fair_low': 97.0, 'fair_base': 114.0, 'fair_high': 131.0},
-    {'method': 'composite', 'fair_low': 114.0, 'fair_base': 302.0, 'fair_high': 471.0},
-]
+NOW = datetime.now(timezone.utc)
+
+
+def composite(cases: list[float], base: float | None = None) -> list[dict[str, Any]]:
+    middle = base if base is not None else sorted(cases)[len(cases) // 2]
+    return [{'method': 'composite', 'fair_base': middle, 'inputs': {'cases': cases}}]
 
 
 def test_no_valuation_is_watch_not_a_guess():
     stance = derive_stance('XYZ', price=100.0, valuations=[])
-    assert stance.stance == 'watch'
+    assert (stance.stance, stance.confidence) == ('watch', None)
     assert 'ptw value XYZ' in stance.rationale
-    assert stance.confidence <= 10
+
+
+def test_the_reason_for_having_no_valuation_is_given():
+    stance = derive_stance('XYZ', price=100.0, valuations=[], reason='it made a loss')
+    assert 'it made a loss' in stance.rationale
 
 
 def test_no_price_is_watch():
-    stance = derive_stance('XYZ', price=None, valuations=VALUATIONS)
+    stance = derive_stance('XYZ', price=None, valuations=composite([200.0] * 10))
     assert stance.stance == 'watch'
     assert 'no usable price' in stance.rationale
 
 
 def test_failing_checks_outrank_a_cheap_price():
-    valuations = [{**VALUATIONS[-1], 'fair_base': 500.0}]
-    stance = derive_stance('XYZ', price=100.0, valuations=valuations, check_statuses=['fail'])
+    stance = derive_stance(
+        'XYZ', price=100.0, valuations=composite([500.0] * 10), check_statuses=['fail']
+    )
     assert stance.stance == 'watch'
     assert 'cannot be trusted' in stance.rationale
 
 
-def test_discount_buys():
-    stance = derive_stance('XYZ', price=200.0, valuations=VALUATIONS, check_statuses=['pass'])
-    assert stance.stance == 'buy'
-    assert stance.band == 'deep discount'
-    assert 60 <= stance.confidence <= 95
+def test_any_problem_with_the_inputs_blocks_a_cheap_price():
+    stance = derive_stance(
+        'XYZ', price=100.0, valuations=composite([200.0] * 10), problems=['shares were split']
+    )
+    assert (stance.stance, stance.confidence) == ('watch', None)
+    assert 'shares were split' in stance.rationale
 
 
-def test_premium_sells():
-    stance = derive_stance('XYZ', price=576.35, valuations=VALUATIONS, check_statuses=['pass'])
-    assert stance.stance == 'sell'
-    assert '-47' in stance.rationale
+@pytest.mark.parametrize(
+    ('cases', 'expected', 'confidence'),
+    [
+        ([150.0] * 8 + [100.0] * 2, 'buy', 80.0),
+        ([60.0] * 8 + [100.0] * 2, 'sell', 80.0),
+        ([100.0] * 6 + [150.0] * 2 + [60.0] * 2, 'hold', 60.0),
+        # 70% is not enough, and the middle is too far from the price for a hold.
+        ([150.0] * 7 + [100.0] * 3, 'watch', None),
+        ([60.0] * 7 + [100.0] * 3, 'watch', None),
+    ],
+)
+def test_a_stance_needs_most_cases_to_agree(cases, expected, confidence):
+    stance = derive_stance('XYZ', price=100.0, valuations=composite(cases))
+    assert (stance.stance, stance.confidence) == (expected, confidence)
 
 
-def test_fair_value_holds():
-    stance = derive_stance('XYZ', price=300.0, valuations=VALUATIONS)
-    assert stance.stance == 'hold'
-    assert stance.band == 'near fair value'
+def test_a_valuation_without_cases_must_be_recomputed():
+    old = [{'method': 'composite', 'fair_base': 200.0, 'inputs': {}}]
+    stance = derive_stance('XYZ', price=100.0, valuations=old)
+    assert stance.stance == 'watch'
+    assert 'ptw value XYZ' in stance.rationale
 
 
-def test_a_thousand_fold_gap_is_reported_as_a_unit_error():
-    valuations = [
-        {'method': 'composite', 'fair_low': 1.0, 'fair_base': 68_812.0, 'fair_high': 1.0}
-    ]
-    stance = derive_stance('BANK', price=200.0, valuations=valuations)
+@pytest.mark.parametrize(('price', 'fair'), [(200.0, 68_812.0), (29.25, 0.01)])
+def test_a_wild_gap_is_reported_as_a_unit_error(price, fair):
+    stance = derive_stance('BANK', price=price, valuations=composite([fair] * 10))
     assert stance.stance == 'watch'
     assert 'unit error' in stance.rationale
-
-
-def test_a_near_zero_fair_value_is_also_a_unit_error():
-    valuations = [
-        {'method': 'composite', 'fair_low': 0.01, 'fair_base': 0.01, 'fair_high': 0.01}
-    ]
-    stance = derive_stance('BANK', price=29.25, valuations=valuations)
-    assert stance.stance == 'watch'
-    assert 'unit error' in stance.rationale
-
-
-def test_a_degenerate_range_lowers_confidence():
-    wide = derive_stance('XYZ', price=200.0, valuations=VALUATIONS)
-    single = [
-        {'method': 'composite', 'fair_low': 500.0, 'fair_base': 500.0, 'fair_high': 500.0}
-    ]
-    narrow = derive_stance('XYZ', price=200.0, valuations=single)
-    assert narrow.confidence < wide.confidence
-
-
-def test_buy_and_sell_bands_are_asymmetric_at_the_edge():
-    just_under = derive_stance(
-        'XYZ',
-        price=100.0,
-        valuations=[{'method': 'composite', 'fair_low': 90, 'fair_base': 109.9, 'fair_high': 120}],
-    )
-    assert just_under.stance == 'hold'
-
-    just_over = derive_stance(
-        'XYZ',
-        price=100.0,
-        valuations=[{'method': 'composite', 'fair_low': 90, 'fair_base': 110.1, 'fair_high': 120}],
-    )
-    assert just_over.stance == 'buy'
-
-
-def test_a_loss_maker_is_not_a_buy_on_book_value_alone():
-    valuations = [
-        {'method': 'book_value', 'fair_low': 100, 'fair_base': 120.0, 'fair_high': 140},
-        {'method': 'composite', 'fair_low': 120, 'fair_base': 120.0, 'fair_high': 120},
-    ]
-    stance = derive_stance('XYZ', price=60.0, valuations=valuations, check_statuses=['pass'])
-    assert stance.stance == 'watch'
-    assert 'no positive earnings' in stance.rationale
-
-
-def test_the_composite_is_not_counted_as_a_method():
-    stance = derive_stance('XYZ', price=200.0, valuations=VALUATIONS)
-    assert '3 valuation method(s)' in stance.rationale
 
 
 class FilterDb:
@@ -173,7 +140,31 @@ def valuation(as_of: str, fair_base: float) -> dict:
     return {
         'user_id': 'u', 'company_symbol': 'XYZ', 'as_of': as_of, 'method': 'composite',
         'fair_low': fair_base - 1, 'fair_base': fair_base, 'fair_high': fair_base + 1,
+        'inputs': {'cases': [fair_base] * 10, 'shares': 100.0},
     }
+
+
+def price(value: float = 100.0, symbol: str = 'XYZ', age_days: int = 0) -> dict:
+    updated = (NOW - timedelta(days=age_days)).isoformat()
+    return {'symbol': symbol, 'price': value, 'updated_at': updated}
+
+
+def published(**extra: Any) -> dict:
+    """A PSX page that agrees with `fact()` for EPS and profit."""
+    return {
+        'symbol': 'XYZ', 'shares': 100, 'annual': {'2025': {'eps': 1.0, 'profit': 1.0}},
+        'quarters': ['Q1 2026'], 'fetched_at': NOW.isoformat(), **extra,
+    }
+
+
+def valued_db(**tables: Any) -> FilterDb:
+    return FilterDb(**{
+        'facts': [fact('profit_after_tax'), fact('eps', unit='PKR')],
+        'valuations': [valuation('2025-12-31', 200.0)],
+        'stock_prices': [price()],
+        'company_reference': [published()],
+        **tables,
+    })
 
 
 def check(document: str, status: str) -> dict:
@@ -200,25 +191,22 @@ def test_facts_come_from_a_single_filing():
 
 def test_only_the_valued_filing_decides_whether_checks_pass():
     tables = {
-        'facts': [fact('profit_after_tax'), fact('profit_after_tax', 'old', '2024-12-31')],
-        'valuations': [valuation('2025-12-31', 200.0)],
-        'stock_prices': [{'symbol': 'XYZ', 'price': 100.0}],
+        'facts': [
+            fact('profit_after_tax'), fact('eps', unit='PKR'),
+            fact('profit_after_tax', 'old', '2024-12-31'),
+        ],
     }
-    old_fails = FilterDb(**tables, document_checks=[check('old', 'fail'), check('new', 'pass')])
+    old_fails = valued_db(**tables, document_checks=[check('old', 'fail'), check('new', 'pass')])
     assert compute_for_symbol(old_fails, 'u', 'XYZ').stance == 'buy'
     assert old_fails.saved[0]['model'] == RULE_MODEL
 
-    new_fails = FilterDb(**tables, document_checks=[check('old', 'pass'), check('new', 'fail')])
+    new_fails = valued_db(**tables, document_checks=[check('old', 'pass'), check('new', 'fail')])
     assert compute_for_symbol(new_fails, 'u', 'XYZ').stance == 'watch'
 
 
 def test_a_valuation_for_another_period_is_ignored():
     """One built on a misread nine-month report would otherwise be the newest."""
-    db = FilterDb(
-        facts=[fact('profit_after_tax')],
-        valuations=[valuation('2026-03-31', 10.0), valuation('2025-12-31', 200.0)],
-        stock_prices=[{'symbol': 'XYZ', 'price': 100.0}],
-    )
+    db = valued_db(valuations=[valuation('2026-03-31', 10.0), valuation('2025-12-31', 200.0)])
     assert compute_for_symbol(db, 'u', 'XYZ').fair_base == 200.0
 
 
@@ -226,7 +214,7 @@ def test_rejecting_the_profit_withdraws_the_old_valuation_and_stance():
     db = FilterDb(
         facts=[fact('profit_after_tax', verification='rejected'), fact('eps')],
         valuations=[valuation('2025-12-31', 200.0)],
-        stock_prices=[{'symbol': 'XYZ', 'price': 100.0}],
+        stock_prices=[price()],
     )
     settings = Settings(supabase_url='', service_key='')
     with pytest.raises(PermanentError, match='no profit'):
@@ -242,7 +230,29 @@ def test_a_symbol_that_lost_its_facts_is_revisited():
             {'user_id': 'u', 'symbol': 'AIONLY', 'model': 'deepseek-chat'},
         ],
         valuations=[{**valuation('2026-03-31', 10.0), 'company_symbol': 'GONE'}],
-        stock_prices=[{'symbol': 'GONE', 'price': 100.0}],
+        stock_prices=[price(symbol='GONE')],
     )
     results = compute_all(db, Settings(supabase_url='', service_key=''), 'u')
     assert [(row.symbol, row.stance) for row in results] == [('GONE', 'watch')]
+
+
+def test_an_old_price_blocks_the_stance():
+    stance = compute_for_symbol(valued_db(stock_prices=[price(age_days=8)]), 'u', 'XYZ')
+    assert stance.stance == 'watch'
+    assert 'its price is from' in stance.rationale
+
+
+def test_figures_never_confirmed_against_psx_block_the_stance():
+    stance = compute_for_symbol(valued_db(company_reference=[]), 'u', 'XYZ')
+    assert stance.stance == 'watch'
+    assert 'not been confirmed against PSX' in stance.rationale
+
+
+def test_a_loss_maker_says_so():
+    db = valued_db(
+        facts=[fact('profit_after_tax', value=-1.0), fact('eps', value=-1.0, unit='PKR')],
+        valuations=[],
+    )
+    stance = compute_for_symbol(db, 'u', 'XYZ')
+    assert stance.stance == 'watch'
+    assert 'was a loss' in stance.rationale

@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 'extract-v2'
+EXTRACTOR_VERSION = 'extract-v3'
 
 # --------------------------------------------------------------- statements
 # Headings vary by filer: "Condensed Interim", "Consolidated", "Unconsolidated",
@@ -365,6 +365,45 @@ def iter_statement_rows(text: str) -> Iterable[tuple[str, list[float]]]:
         yield label, values
 
 
+LIABILITIES_HEADING = re.compile(r'^(?:non[\s\-–—]*current\s+|current\s+)?liabilities\b', re.I)
+# Most filers print equity as a bare number under the reserves, without a label.
+SUBTOTAL = re.compile(
+    r"^(?:total (?:shareholders['’]? )?equity|"
+    r'total (?:non[\s\-–—]*current |current )?liabilities|total equity and liabilities)?$',
+    re.I,
+)
+# A company's profit and its balance sheet are a page or two apart. The group's
+# statements sit much further away and must not supply its equity.
+MAX_STATEMENT_GAP = 6
+
+
+def proven_equity(text: str) -> float | None:
+    """Total equity, only when it and the liabilities add up to the balance total.
+
+    The last subtotal above the liabilities heading should be equity. Adding the one
+    or two subtotals below it must give the next one, or it is not accepted.
+    """
+    equity: float | None = None
+    below: list[float] | None = None
+    for raw in (text or '').splitlines():
+        line = raw.strip()
+        if below is None and equity is not None and LIABILITIES_HEADING.match(line):
+            below = []
+            continue
+        parsed = parse_row(line)
+        if parsed is None or not SUBTOTAL.match(parsed[0]):
+            continue
+        value = parsed[1][0]
+        if below is None:
+            equity = value
+            continue
+        # Each printed figure may be rounded by one.
+        if any(abs(equity + sum(below[-n:]) - value) <= 2 for n in (1, 2) if len(below) >= n):
+            return equity
+        below.append(value)
+    return None
+
+
 @dataclass
 class ExtractResult:
     facts: list[dict[str, Any]]
@@ -455,6 +494,30 @@ def extract_statement_facts(
                 }
             )
 
+    profit = next((fact for fact in facts if fact['line_item'] == 'profit_after_tax'), None)
+    if profit:
+        nearby = sorted(
+            (page for page in pages if segments.get(int(page['page_no'])) == 'BS'),
+            key=lambda page: abs(int(page['page_no']) - profit['page_no']),
+        )
+        for page in nearby:
+            page_no = int(page['page_no'])
+            if abs(page_no - profit['page_no']) > MAX_STATEMENT_GAP:
+                break
+            equity = proven_equity(page.get('text') or '')
+            if equity is not None:
+                facts.append(
+                    {
+                        **profit,
+                        'statement': 'BS',
+                        'line_item': 'total_equity',
+                        'value': equity,
+                        'page_no': page_no,
+                        'label_raw': 'Total equity (proven against the balance sheet total)',
+                    }
+                )
+                break
+
     return ExtractResult(facts=facts, unit=unit, period_end=period_end, warnings=warnings)
 
 
@@ -527,6 +590,12 @@ SIMPLE_CHECKS: tuple[tuple[str, list[tuple[str, bool]], str, str], ...] = (
         [('total_assets', True)],
         'total_equity_and_liabilities',
         'total assets = total equity and liabilities',
+    ),
+    (
+        'total_equity_identity',
+        [('total_equity', True), ('total_liabilities', True)],
+        'total_equity_and_liabilities',
+        'total equity plus total liabilities = total equity and liabilities',
     ),
 )
 

@@ -82,9 +82,9 @@ class Settings:
     llm_input_usd_per_mtok: float = 0.27
     llm_output_usd_per_mtok: float = 1.10
     # Valuation assumptions the investor controls, not the model.
-    valuation_required_return: float = 0.16
-    valuation_dividend_growth: float = 0.05
-    valuation_target_pb: float = 1.2
+    # 0.17 is the 10-year government bond yield (about 13%) plus 4 points.
+    valuation_required_return: float = 0.17
+    valuation_growth: float = 0.06
 
     @property
     def rest_url(self) -> str:
@@ -134,7 +134,6 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         deepseek_model=os.environ.get('DEEPSEEK_MODEL', 'deepseek-chat'),
         llm_input_usd_per_mtok=_float('LLM_INPUT_USD_PER_MTOK', 0.27),
         llm_output_usd_per_mtok=_float('LLM_OUTPUT_USD_PER_MTOK', 1.10),
-        valuation_required_return=_float('VALUATION_REQUIRED_RETURN', 0.16),
-        valuation_dividend_growth=_float('VALUATION_DIVIDEND_GROWTH', 0.05),
-        valuation_target_pb=_float('VALUATION_TARGET_PB', 1.2),
+        valuation_required_return=_float('VALUATION_REQUIRED_RETURN', 0.17),
+        valuation_growth=_float('VALUATION_GROWTH', 0.06),
     )

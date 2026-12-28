@@ -172,6 +172,7 @@ def test_every_identity_passes_on_the_real_statements():
         'net_markup_identity',
         'bank_balance_identity',
         'balance_sheet_identity',
+        'total_equity_identity',
         'equity_composition',
     ]
     statuses = {check['check_name']: check['status'] for check in checks}
@@ -477,3 +478,63 @@ def test_part_year_reports_are_never_stored_as_a_full_year(header, kind, strip):
         assert result.unsupported
     else:
         assert {row['period_kind'] for row in result.facts} == {kind}
+
+
+# MTL 2025, page 108: equity and both liability totals are printed without labels.
+UNLABELLED_BS = """Unconsolidated Statement of Financial Position
+As at June 30, 2025
+Note 2025 2024
+EQUITY AND LIABILITIES
+Issued, subscribed and paid up capital 5 1,995,160 1,917,983
+Reserves 6 6,081,140 9,035,169
+8,076,300 10,953,152
+LIABILITIES
+NON–CURRENT LIABILITIES
+Deferred tax liabilities – net 11 1,579,605 2,160,981
+1,579,605 2,160,981
+CURRENT LIABILITIES
+Trade and other payables 12 23,332,686 19,759,295
+23,332,686 19,759,295
+32,988,591 32,873,428"""
+
+# SEARL 2025, page 96: assets first, everything labelled.
+LABELLED_BS = """Statement of Financial Position
+21,497,681 20,960,333
+Total assets 44,675,620 50,471,882
+EQUITY AND LIABILITIES
+Total equity 30,239,683 29,094,929
+LIABILITIES
+Non-current liabilities
+161,961 3,894,822
+Current liabilities
+14,273,976 17,482,131
+Total liabilities 14,435,937 21,376,953
+Total equity and liabilities 44,675,620 50,471,882"""
+
+
+def test_equity_is_read_with_or_without_a_label():
+    assert extract.proven_equity(UNLABELLED_BS) == 8_076_300
+    assert extract.proven_equity(LABELLED_BS) == 30_239_683
+    assert extract.proven_equity(SFP_EQUITY) == 135_583_525
+
+
+def test_equity_that_does_not_add_up_is_not_accepted():
+    assert extract.proven_equity(UNLABELLED_BS.replace('8,076,300', '8,076,400')) is None
+    assert extract.proven_equity(UNLABELLED_BS.rsplit('\n', 1)[0]) is None
+
+
+def _equity_facts(balance_sheet_page: int) -> list[dict]:
+    pages = [
+        {'page_no': 110, 'text': 'Statement of Profit or Loss\nFor the year ended June 30, 2025\n'
+                                 'Profit for the year 6,372,928 9,000,000'},
+        {'page_no': balance_sheet_page, 'text': UNLABELLED_BS},
+    ]
+    result = extract.extract_statement_facts(pages, symbol='MTL', document_id='d')
+    return [fact for fact in result.facts if fact['line_item'] == 'total_equity']
+
+
+def test_equity_comes_from_the_statement_next_to_the_profit():
+    (fact,) = _equity_facts(108)
+    assert (fact['value'], fact['statement'], fact['page_no']) == (8_076_300, 'BS', 108)
+    # Eighty pages on is the group's balance sheet, not this company's.
+    assert _equity_facts(194) == []

@@ -163,28 +163,29 @@ lands in `llm_usage` so the monthly budget is visible.
 
 `value_company` is arithmetic on facts that already passed the accounting checks.
 Facts a reviewer rejected are left out, all facts come from one filing, and each
-is converted to rupees using its own unit. Three methods, each with a low/base/high
-scenario:
+is converted to rupees using its own unit. Two methods:
 
-| method | formula | what it assumes |
+| method | formula | when it is used |
 |---|---|---|
-| `earnings_power` | EPS ÷ required return | no growth; the earnings stream is worth a perpetuity at your hurdle rate |
-| `ddm` | DPS × (1 + g) ÷ (r − g) | dividends grow steadily and the payout is sustainable |
-| `book_value` | BVPS × target P/B | the market should pay a multiple of book for this business |
+| `earnings_power` | EPS × (1 − g ÷ ROE) × (1 + g) ÷ (r − g) | always; growth has to be paid for out of profit |
+| `ddm` | the same, with the dividend in place of EPS when it is lower | only when at least half of earnings is paid out |
 
-Assumptions are yours, not the model's: `VALUATION_REQUIRED_RETURN` (0.16),
-`VALUATION_DIVIDEND_GROWTH` (0.05), `VALUATION_TARGET_PB` (1.2), each overridable
-per run. Every row stores the assumptions, the share count and **the ids of the
-facts it used** in `inputs`, so a range can be rebuilt and argued with.
+Equity is taken from the balance sheet beside the profit statement, and only when it and
+the liabilities add up to the balance sheet total; many filers print it without a label.
+Growth above the return on equity is treated as no growth, because the company could
+not fund it. A company with a loss or without positive equity is not valued.
 
-Two details that matter more than they look:
+Nobody knows the right return (`r`) or growth (`g`), so each method is valued for
+every combination of low, middle and high: 17% ± 2 points and 6% ± 3 points. The
+return is the 10-year government bond yield (about 13% in December 2026) plus 4
+points; revisit it when yields move. Set the middles with `VALUATION_REQUIRED_RETURN`
+and `VALUATION_GROWTH`, or per run. Every row stores its cases, the assumptions, the
+share count and **the ids of the facts it used** in `inputs`.
 
 - **The latest full year is the base.** A newer quarter is ignored: valuing on one
   quarter's EPS would make almost any stock look cheap.
-- **The composite range is the spread of the method base cases**, not the union of
-  every scenario. Mixing one method's downside with another's upside squares the
-  uncertainty and produces a range nobody can act on. Per-method rows keep the
-  scenario spread.
+- **The composite is the middle of all cases**, with the top and bottom tenth left
+  out of its range.
 
 The share count is derived, and the derivation is self-checking: `share capital ÷
 face value` is used only when it reproduces the statement's own EPS to within 2%;
@@ -192,10 +193,16 @@ otherwise the share count is backed out of `profit ÷ EPS`, so a wrong face valu
 cannot distort every per-share figure. Which path was taken is stored as
 `shares_source`.
 
-`ptw stance` compares the composite with the price: more than 10% above is `buy`,
-more than 10% below is `sell`, otherwise `hold`. It answers `watch` when the valued
-filing fails an accounting check, when there is no fair value or price, or when the
-company has no positive earnings (book value alone would ignore the losses). A
+`ptw stance` counts how many cases put fair value more than 10% above or below the
+price. At least 80% above is `buy`, at least 80% below is `sell`, and a middle value
+within 10% of the price is `hold`. Confidence is the share of cases that agree; it
+measures how much the assumptions matter, not the chance of making money.
+
+Anything else is `watch`, with the reason. That includes a failed accounting check, a
+price more than 7 days old, and any disagreement with the PSX company page
+(`company_reference`, refreshed when older than 7 days): a share count more than 5%
+apart (a split or bonus), revenue, profit or EPS more than 2% apart, a newer full
+year, or two newer quarters. Those figures only block a stance, never feed one. A
 calculated stance is stored with `model = 'rules'`, and the app's AI cross-check
 never overwrites it; its opinion is kept as a note.
 

@@ -1,4 +1,4 @@
-"""Fair-value scenarios computed from validated facts.
+"""A range of fair values computed from validated facts.
 
 Every scenario is arithmetic on numbers that already passed the accounting
 checks; nothing here consults a model. Assumptions are explicit arguments, and
@@ -9,64 +9,61 @@ they came from, so a range can be rebuilt and argued with.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any
 
-from . import stance
+import requests
+
+from . import reference, stance
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
-from .facts import latest_facts
+from .facts import in_rupees, latest_facts
 
 log = logging.getLogger(__name__)
 
 FACE_VALUE_DEFAULT = 10.0
-UNIT_SCALE = {'PKR': 1.0, 'PKR_000': 1_000.0, 'PKR_M': 1_000_000.0}
+# Below this share of earnings, dividends say little about what a company is worth.
+MIN_PAYOUT = 0.5
 
 
 @dataclass
 class Assumptions:
-    """Investor inputs, not model outputs. Change these and the range changes."""
+    """Investor inputs, not model outputs. Change these and the range changes.
 
-    required_return: float = 0.16
-    dividend_growth: float = 0.05
-    target_price_to_book: float = 1.2
-    # Scenario spread around the base case.
+    Nobody knows the right return or growth rate, so every combination of the low,
+    middle and high of each is valued. The stance asks how many of them agree.
+    """
+
+    # The 10-year government bond yield (about 13% in December 2026) plus 4 points.
+    required_return: float = 0.17
     return_spread: float = 0.02
-    growth_spread: float = 0.01
-    book_spread: float = 0.15
+    growth: float = 0.06
+    growth_spread: float = 0.03
     face_value: float = FACE_VALUE_DEFAULT
 
-    def scenarios(self) -> dict[str, dict[str, float]]:
-        return {
-            'low': {
-                'required_return': self.required_return + self.return_spread,
-                'dividend_growth': max(self.dividend_growth - self.growth_spread, 0.0),
-                'target_price_to_book': self.target_price_to_book * (1 - self.book_spread),
-            },
-            'base': {
-                'required_return': self.required_return,
-                'dividend_growth': self.dividend_growth,
-                'target_price_to_book': self.target_price_to_book,
-            },
-            'high': {
-                'required_return': max(self.required_return - self.return_spread, 0.01),
-                'dividend_growth': self.dividend_growth + self.growth_spread,
-                'target_price_to_book': self.target_price_to_book * (1 + self.book_spread),
-            },
-        }
+    def cases(self) -> list[tuple[float, float]]:
+        """(required return, growth) pairs. Return must exceed growth to be valued."""
+        steps = (-1, 0, 1)
+        return [
+            (self.required_return + i * self.return_spread, self.growth + j * self.growth_spread)
+            for i in steps
+            for j in steps
+            if self.required_return + i * self.return_spread
+            > self.growth + j * self.growth_spread
+        ]
 
     def as_dict(self) -> dict[str, float]:
-        return {
-            'required_return': self.required_return,
-            'dividend_growth': self.dividend_growth,
-            'target_price_to_book': self.target_price_to_book,
-            'return_spread': self.return_spread,
-            'growth_spread': self.growth_spread,
-            'book_spread': self.book_spread,
-            'face_value': self.face_value,
-        }
+        return asdict(self)
+
+
+def percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    position = fraction * (len(ordered) - 1)
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
 
 
 @dataclass
@@ -74,11 +71,6 @@ class ShareBase:
     shares: float
     source: str
     implied_eps: float | None = None
-
-
-def in_rupees(row: dict[str, Any]) -> float:
-    """A fact's value in rupees, using the unit stored on that fact."""
-    return float(row['value']) * UNIT_SCALE[row['unit']]
 
 
 def resolve_shares(rupees: dict[str, float], face_value: float) -> ShareBase:
@@ -111,7 +103,9 @@ def resolve_shares(rupees: dict[str, float], face_value: float) -> ShareBase:
 
 
 def equity(values: dict[str, float]) -> float | None:
-    """Total equity, in the unit of `values`, from the balance sheet identity."""
+    """Total equity, in the unit of `values`: as printed, or from the identity."""
+    if values.get('total_equity') is not None:
+        return values['total_equity']
     total = values.get('total_equity_and_liabilities')
     liabilities = values.get('total_liabilities')
     if total is None or liabilities is None:
@@ -148,89 +142,79 @@ def compute_valuation(
         else None
     )
 
-    rows: list[dict[str, Any]] = []
-    scenarios = assumptions.scenarios()
+    if eps <= 0:
+        raise PermanentError('no positive earnings in the year being valued')
 
-    def add(method: str, numerator: str, compute, note: str) -> None:
-        results: dict[str, float] = {}
-        for label, scenario in scenarios.items():
-            value = compute(scenario)
-            if value is None:
-                return
-            results[label] = value
-        rows.append(
-            {
-                'method': method,
-                'fair_low': results['low'],
-                'fair_base': results['base'],
-                'fair_high': results['high'],
-                'notes': note,
-                'inputs': {
-                    'numerator': numerator,
-                    'unit': unit,
-                    'shares': shares.shares,
-                    'shares_source': shares.source,
-                    'scenarios': scenarios,
-                    'facts': {
-                        name: facts_by_item[name]['id']
-                        for name in ('profit_after_tax', 'eps', 'dividends_paid', 'share_capital',
-                                     'total_equity_and_liabilities', 'total_liabilities')
-                        if name in facts_by_item
-                    },
-                },
-            }
+    # Growth has to be paid for out of profit: a company earning 20% on its equity
+    # must keep a quarter of its earnings to grow 5%. Without a balance sheet that
+    # cost is unknown, and leaving it out would flatter every company.
+    if book is None:
+        raise PermanentError(
+            'neither total equity nor total liabilities was found in the balance sheet'
+        )
+    if book <= 0:
+        raise PermanentError('no positive equity on the balance sheet')
+    return_on_equity = profit / book
+
+    def value(cash_per_share: float, required: float, growth: float) -> float:
+        """Worth of paying out up to `cash_per_share` a year, growing at `growth`."""
+        if growth >= return_on_equity:
+            growth = 0.0  # it cannot fund this growth, so assume none
+        affordable = eps * (1 - growth / return_on_equity)
+        return min(cash_per_share, affordable) * (1 + growth) / (required - growth)
+
+    cases = assumptions.cases()
+    values_by_method = {
+        'earnings_power': (
+            [value(eps, *case) for case in cases],
+            'earnings per share, less what must be kept to fund growth',
+        )
+    }
+    if dividend_per_share and dividend_per_share >= MIN_PAYOUT * eps:
+        values_by_method['ddm'] = (
+            [value(dividend_per_share, *case) for case in cases],
+            'dividend per share, no higher than growth leaves affordable',
         )
 
-    add(
-        'earnings_power',
-        'eps',
-        lambda scenario: eps / scenario['required_return'] if eps > 0 else None,
-        'earnings per share divided by the required return (no growth)',
-    )
+    inputs = {
+        'assumptions': assumptions.as_dict(),
+        'unit': unit,
+        'shares': shares.shares,
+        'shares_source': shares.source,
+        'eps': eps,
+        'return_on_equity': return_on_equity,
+        'dividend_per_share': dividend_per_share,
+        'facts': {
+            name: facts_by_item[name]['id']
+            for name in ('profit_after_tax', 'eps', 'dividends_paid', 'share_capital',
+                         'total_equity', 'total_equity_and_liabilities', 'total_liabilities')
+            if name in facts_by_item
+        },
+    }
 
-    if dividend_per_share and dividend_per_share > 0:
-        add(
-            'ddm',
-            'dps',
-            lambda scenario: (
-                dividend_per_share * (1 + scenario['dividend_growth'])
-                / (scenario['required_return'] - scenario['dividend_growth'])
-                if scenario['required_return'] > scenario['dividend_growth']
-                else None
-            ),
-            'Gordon growth: next dividend divided by (required return - growth)',
-        )
-
-    if book_per_share and book_per_share > 0:
-        add(
-            'book_value',
-            'bvps',
-            lambda scenario: book_per_share * scenario['target_price_to_book'],
-            'book value per share at the target price-to-book',
-        )
-
-    if not rows:
-        raise PermanentError('no valuation method could be applied to these facts')
-
-    # The composite range is the spread of the methods' base cases, not the union
-    # of every scenario: mixing one method's downside with another's upside would
-    # square the uncertainty and produce a range nobody can act on.
-    composite_inputs = {row['method']: row['fair_base'] for row in rows}
-    rows.append(
-        {
-            'method': 'composite',
-            'fair_low': min(row['fair_base'] for row in rows),
-            'fair_base': sum(row['fair_base'] for row in rows) / len(rows),
-            'fair_high': max(row['fair_base'] for row in rows),
-            'notes': f'min/mean/max of {len(rows)} method base cases',
-            'inputs': {
-                'assumptions': assumptions.as_dict(),
-                'methods': composite_inputs,
-                'shares': shares.shares,
-                'shares_source': shares.source,
-                'unit': unit,
-            },
+    def summarise(method: str, fair_values: list[float], notes: str) -> dict[str, Any]:
+        return {
+            'method': method,
+            'fair_low': percentile(fair_values, 0.1),
+            'fair_base': percentile(fair_values, 0.5),
+            'fair_high': percentile(fair_values, 0.9),
+            'notes': notes,
+            'inputs': {**inputs, 'cases': [round(value, 2) for value in fair_values]},
         }
+
+    rows = [
+        summarise(method, fair_values, note)
+        for method, (fair_values, note) in values_by_method.items()
+    ]
+    every_case = [
+        value for fair_values, _note in values_by_method.values() for value in fair_values
+    ]
+    rows.append(
+        summarise(
+            'composite',
+            every_case,
+            f'middle of {len(every_case)} cases; the range leaves out the top and bottom tenth',
+        )
     )
 
     composite = rows[-1]
@@ -273,8 +257,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
     as_of = payload.get('asOf') or str(period['period_end'])
     assumptions = Assumptions(
         required_return=float(payload.get('requiredReturn') or settings.valuation_required_return),
-        dividend_growth=float(payload.get('dividendGrowth') or settings.valuation_dividend_growth),
-        target_price_to_book=float(payload.get('targetPb') or settings.valuation_target_pb),
+        growth=float(payload.get('growth') or settings.valuation_growth),
     )
 
     existing = {
@@ -284,11 +267,11 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
     }
     try:
         result = compute_valuation(facts, price=latest_price(db, symbol), assumptions=assumptions)
-    except PermanentError:
+    except PermanentError as exc:
         # The facts no longer support a valuation (a reviewer rejected the profit,
         # say), so the earlier one and the stance built on it must not linger.
         db.delete('valuations', existing)
-        stance.compute_for_symbol(db, owner, symbol, as_of=as_of)
+        stance.compute_for_symbol(db, owner, symbol, as_of=as_of, reason=str(exc))
         raise
 
     db.delete('valuations', existing)
@@ -320,6 +303,7 @@ def handle_value(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, A
         result['rows'][-1]['fair_high'],
         result['price'],
     )
+    reference.refresh(db, requests.Session(), symbol)
     # A fresh valuation invalidates the stance derived from the previous one.
     try:
         derived = stance.compute_for_symbol(db, owner, symbol, as_of=as_of)
@@ -354,7 +338,6 @@ __all__ = [
     'compute_valuation',
     'equity',
     'handle_value',
-    'in_rupees',
     'latest_facts',
     'latest_price',
     'resolve_shares',

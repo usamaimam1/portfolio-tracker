@@ -6,6 +6,13 @@ from typing import Any
 
 from .db import Db
 
+UNIT_SCALE = {'PKR': 1.0, 'PKR_000': 1_000.0, 'PKR_M': 1_000_000.0}
+
+
+def in_rupees(row: dict[str, Any]) -> float:
+    """A fact's value in rupees, using the unit stored on that fact."""
+    return float(row['value']) * UNIT_SCALE[row['unit']]
+
 
 def latest_facts(db: Db, user_id: str, symbol: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The latest full year's facts, from one filing.
