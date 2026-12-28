@@ -42,6 +42,9 @@ export interface Ranking {
   unranked: Array<{ symbol: string; reason: string }>
 }
 
+/** Stored with each forward test. Change it whenever a change here can move a rank. */
+export const RANKING_METHOD = 'ranking-v1'
+
 const MIN_YEARS = 3
 /** Holding companies: PSX shows their own results, which can leave out subsidiaries. */
 const HOLDING_COMPANY_SECTOR = /^inv\. banks/i

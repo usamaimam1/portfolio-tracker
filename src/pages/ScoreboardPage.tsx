@@ -21,6 +21,7 @@ import { loadIndexLevels, saveIndexLevels } from '../lib/index-levels-api'
 import {
   formatPct,
   formatPkr,
+  karachiDate,
   normalizeSymbol,
   userTransactionFees,
 } from '../lib/portfolio'
@@ -33,9 +34,6 @@ import {
 } from '../lib/scoreboard'
 
 const INDEX = 'KMI30'
-
-const karachiDate = (timestamp: string) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(timestamp))
 
 // Rounded first, so a tiny loss does not show as "-0".
 const rounded = (value: number, digits: number) => Number(value.toFixed(digits)) || 0

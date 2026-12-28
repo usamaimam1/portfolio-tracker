@@ -16,6 +16,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import { ForwardTestCard } from '../components/ForwardTestCard'
 import { usePortfolioContext } from '../context/PortfolioContext'
 import { buildPriceMap, normalizeSymbol, parseNum } from '../lib/portfolio'
 import { rankCompanies } from '../lib/ranking'
@@ -25,7 +26,7 @@ const MAX_PRICE_AGE_MS = 7 * 86_400_000
 const position = (value: number | null) => (value === null ? '—' : value.toFixed(0))
 
 export function RankingPage() {
-  const { loading, prices, holdings, holdingSectors, constituentsByIndex } = usePortfolioContext()
+  const { user, loading, prices, holdings, holdingSectors, constituentsByIndex } = usePortfolioContext()
   const [references, setReferences] = useState<CompanyReference[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [shariahOnly, setShariahOnly] = useState(true)
@@ -54,11 +55,11 @@ export function RankingPage() {
     [holdings],
   )
 
-  const ranking = useMemo(() => {
+  const companies = useMemo(() => {
     const sectors = new Map(
       holdingSectors.map((row) => [normalizeSymbol(row.symbol), row.sector]),
     )
-    const companies = (references ?? []).map((row) => {
+    return (references ?? []).map((row) => {
       const price = priceMap.get(row.symbol)
       return {
         ...row,
@@ -68,8 +69,12 @@ export function RankingPage() {
         shariahCompliant: price?.shariah_compliant ?? false,
       }
     })
-    return rankCompanies(companies.filter((row) => !shariahOnly || row.shariahCompliant))
-  }, [references, priceMap, holdingSectors, shariahOnly])
+  }, [references, priceMap, holdingSectors])
+
+  const ranking = useMemo(
+    () => rankCompanies(companies.filter((row) => !shariahOnly || row.shariahCompliant)),
+    [companies, shariahOnly],
+  )
 
   const oldestPrice = useMemo(() => {
     const dates = ranking.ranked.flatMap((row) => priceMap.get(row.symbol)?.updated_at ?? [])
@@ -127,6 +132,8 @@ export function RankingPage() {
           for these KMI-30 members or holdings: {missing.join(', ')}.
         </Alert>
       )}
+
+      {user && <ForwardTestCard userId={user.id} companies={companies} prices={prices} />}
 
       <Card>
         <CardContent>
