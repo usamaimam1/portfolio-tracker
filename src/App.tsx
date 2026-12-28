@@ -19,6 +19,7 @@ import { BrokersPage } from './pages/BrokersPage'
 import { OwnersPage } from './pages/OwnersPage'
 import { WatchlistPage } from './pages/WatchlistPage'
 import { DividendsPage } from './pages/DividendsPage'
+import { RankingPage } from './pages/RankingPage'
 import { ScoreboardPage } from './pages/ScoreboardPage'
 import { Box, CircularProgress } from '@mui/material'
 import { appTheme } from './theme'
@@ -49,6 +50,7 @@ function ProtectedRoutes() {
         <Route path="brokers" element={<BrokersPage />} />
         <Route path="owners" element={<OwnersPage />} />
         <Route path="scoreboard" element={<ScoreboardPage />} />
+        <Route path="ranking" element={<RankingPage />} />
         <Route path="compare" element={<ComparePage />} />
         <Route path="planner" element={<PlannerPage />} />
         <Route path="ask" element={<AskPage />} />
