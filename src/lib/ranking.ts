@@ -45,6 +45,8 @@ export interface Ranking {
 const MIN_YEARS = 3
 /** Holding companies: PSX shows their own results, which can leave out subsidiaries. */
 const HOLDING_COMPANY_SECTOR = /^inv\. banks/i
+// Sector labels exist only for shares the user has tagged, so check the name as well.
+const HOLDING_COMPANY_NAME = /\bholdings?\b/i
 const PARTS: Part[] = ['value', 'profitability', 'growth']
 
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
@@ -78,7 +80,10 @@ function measure(company: CompanyFigures) {
   // With a year missing, the change would compare different spans or a different business.
   const allSales = years.map((year) => company.annual[year].sales)
   const sales = allSales.every((value) => value !== undefined) ? allSales : []
-  if (company.sector && HOLDING_COMPANY_SECTOR.test(company.sector)) {
+  if (
+    HOLDING_COMPANY_SECTOR.test(company.sector ?? '') ||
+    HOLDING_COMPANY_NAME.test(company.name)
+  ) {
     return 'a holding company, and PSX may leave out what its subsidiaries earn'
   }
   if (profits.length < MIN_YEARS) return `fewer than ${MIN_YEARS} years of profit on PSX`

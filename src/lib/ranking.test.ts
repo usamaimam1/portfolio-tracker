@@ -89,6 +89,15 @@ describe('rankCompanies', () => {
     expect(row.worstRank).toBe(3)
   })
 
+  it('recognises a holding company by name when it has no sector label', () => {
+    const { ranked, unranked } = rankCompanies([
+      company('ENGROH', [1, 2, 3], { name: 'Engro Holdings Limited' }),
+      company('A', [1, 2, 3]),
+    ])
+    expect(ranked.map((row) => row.symbol)).toEqual(['A'])
+    expect(unranked[0].symbol).toBe('ENGROH')
+  })
+
   it('leaves out companies it cannot compare, and says why', () => {
     const { ranked, unranked } = rankCompanies([
       company('SHORT', [1, 2]),
