@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from ptw import extract
 
 from .statement_fixtures import (
@@ -170,6 +172,7 @@ def test_every_identity_passes_on_the_real_statements():
         'net_markup_identity',
         'bank_balance_identity',
         'balance_sheet_identity',
+        'total_equity_identity',
         'equity_composition',
     ]
     statuses = {check['check_name']: check['status'] for check in checks}
@@ -321,6 +324,31 @@ def test_a_summary_table_is_not_mistaken_for_a_statement():
     ) is None
 
 
+def test_commentary_is_not_mistaken_for_a_statement():
+    """FFC 2025, page 62: its "(Rs million)" used to set the unit of the report."""
+    assert extract.classify_page(
+        'Profit or Loss Analysis\nTurnover\nProfit or Loss Waterfall\n'
+        '2025 | 432.41 bn 2024 | 373.54 bn\n(Rs million)'
+    ) is None
+    assert extract.classify_page('profit or loss. The Group\u2019s financial liabilities') is None
+
+
+def test_singular_cash_flow_heading_is_recognised():
+    """MTL 2025, page 112."""
+    assert extract.classify_page(
+        'Unconsolidated Statement\nof Cash Flow\nFor the year ended June 30, 2025'
+    ) == 'CF'
+
+
+def test_dividends_to_minority_owners_are_not_the_dividend():
+    def item(label: str) -> str | None:
+        return extract.match_line_item(label, 'CF')
+
+    assert item('Dividends paid to non\u2013controlling interests') is None
+    assert item('Dividends paid to owners of the Holding Company') == 'dividends_paid'
+    assert item('Dividend paid') == 'dividends_paid'
+
+
 def test_period_written_as_at_or_as_a_range():
     assert extract.parse_period(
         'UNCONSOLIDATED STATEMENT\nAt December 31, 2024'
@@ -404,7 +432,7 @@ def test_bare_taxation_label_is_read_as_a_current_liability():
     assert values['provision_for_taxation_liability'] == 9668355.0
 
 
-def test_six_month_reports_are_refused_rather_than_guessed():
+def test_six_month_reports_without_column_headings_are_refused():
     half_year = [
         {
             'page_no': 1,
@@ -417,4 +445,96 @@ def test_six_month_reports_are_refused_rather_than_guessed():
     ]
     result = extract.extract_statement_facts(half_year, symbol='FFC', document_id='doc-h1')
     assert result.facts == []
-    assert any('multi-period' in warning for warning in result.warnings)
+    assert any('year-to-date' in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    ('header', 'kind'),
+    [
+        ('For the year ended June 30, 2026', 'A'),
+        ('For the three months ended March 31, 2026', 'Q'),
+        ('For the three months period ended March 31, 2026', 'Q'),
+        ('For the quarter ended March 31, 2026', 'Q'),
+        ('For the six months ended December 31, 2025', None),
+        ('For the nine months ended March 31, 2026', None),
+        ('For the nine months period ended March 31, 2026', None),
+        ('For the quarter and nine months ended March 31, 2026', None),
+        ('For the half year ended December 31, 2025', None),
+        ('For the period ended March 31, 2026', None),
+    ],
+)
+@pytest.mark.parametrize('strip', ['', 'XYZ Limited\n'])
+def test_part_year_reports_are_never_stored_as_a_full_year(header, kind, strip):
+    interim = '' if kind == 'A' else 'Condensed Interim '
+    page = (
+        f'{strip}{interim}Statement of Profit or Loss\n{header}\n'
+        'Profit after taxation 500,000 400,000'
+    )
+    result = extract.extract_statement_facts(
+        [{'page_no': 1, 'text': page}], symbol='XYZ', document_id='doc-1'
+    )
+    if kind is None:
+        assert result.facts == []
+        assert result.unsupported
+    else:
+        assert {row['period_kind'] for row in result.facts} == {kind}
+
+
+# MTL 2025, page 108: equity and both liability totals are printed without labels.
+UNLABELLED_BS = """Unconsolidated Statement of Financial Position
+As at June 30, 2025
+Note 2025 2024
+EQUITY AND LIABILITIES
+Issued, subscribed and paid up capital 5 1,995,160 1,917,983
+Reserves 6 6,081,140 9,035,169
+8,076,300 10,953,152
+LIABILITIES
+NON–CURRENT LIABILITIES
+Deferred tax liabilities – net 11 1,579,605 2,160,981
+1,579,605 2,160,981
+CURRENT LIABILITIES
+Trade and other payables 12 23,332,686 19,759,295
+23,332,686 19,759,295
+32,988,591 32,873,428"""
+
+# SEARL 2025, page 96: assets first, everything labelled.
+LABELLED_BS = """Statement of Financial Position
+21,497,681 20,960,333
+Total assets 44,675,620 50,471,882
+EQUITY AND LIABILITIES
+Total equity 30,239,683 29,094,929
+LIABILITIES
+Non-current liabilities
+161,961 3,894,822
+Current liabilities
+14,273,976 17,482,131
+Total liabilities 14,435,937 21,376,953
+Total equity and liabilities 44,675,620 50,471,882"""
+
+
+def test_equity_is_read_with_or_without_a_label():
+    assert extract.proven_equity(UNLABELLED_BS) == 8_076_300
+    assert extract.proven_equity(LABELLED_BS) == 30_239_683
+    assert extract.proven_equity(SFP_EQUITY) == 135_583_525
+
+
+def test_equity_that_does_not_add_up_is_not_accepted():
+    assert extract.proven_equity(UNLABELLED_BS.replace('8,076,300', '8,076,400')) is None
+    assert extract.proven_equity(UNLABELLED_BS.rsplit('\n', 1)[0]) is None
+
+
+def _equity_facts(balance_sheet_page: int) -> list[dict]:
+    pages = [
+        {'page_no': 110, 'text': 'Statement of Profit or Loss\nFor the year ended June 30, 2025\n'
+                                 'Profit for the year 6,372,928 9,000,000'},
+        {'page_no': balance_sheet_page, 'text': UNLABELLED_BS},
+    ]
+    result = extract.extract_statement_facts(pages, symbol='MTL', document_id='d')
+    return [fact for fact in result.facts if fact['line_item'] == 'total_equity']
+
+
+def test_equity_comes_from_the_statement_next_to_the_profit():
+    (fact,) = _equity_facts(108)
+    assert (fact['value'], fact['statement'], fact['page_no']) == (8_076_300, 'BS', 108)
+    # Eighty pages on is the group's balance sheet, not this company's.
+    assert _equity_facts(194) == []

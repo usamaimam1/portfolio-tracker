@@ -87,6 +87,8 @@ export async function crossCheckSymbol(symbol: string) {
       filing_evidence: Array<{ bullet: string; date?: string | null }>
       generated_at: string
     }
+    /** True when a calculated stance exists, so this one was saved only as a note. */
+    keptCalculated: boolean
   }>
 }
 

@@ -16,8 +16,8 @@ from typing import Any
 from .config import Settings
 from .db import Db
 from .documents import PermanentError, resolve_owner, utc_now
+from .facts import valuation_basis
 from .llm import LLM, LLMError
-from .valuation import latest_facts
 
 log = logging.getLogger(__name__)
 
@@ -189,7 +189,8 @@ def handle_thesis(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str, 
         raise PermanentError('write_thesis job has no symbol')
 
     owner = resolve_owner(db, settings, payload)
-    facts, period = latest_facts(db, owner, symbol)
+    # The facts are the last full year's; the valuation may cover a later 12 months.
+    facts, period = valuation_basis(db, owner, symbol)
     if not facts:
         raise PermanentError(f'no facts for {symbol} — extract a filing first')
 

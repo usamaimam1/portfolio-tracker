@@ -127,7 +127,7 @@ function order(statement: string): number {
 
 /**
  * The period to show first: the latest full year when there is one, because a
- * quarter is a snapshot and the valuation is built from the annual figures.
+ * quarter is a snapshot. The valuation may cover a later 12 months; its notes say so.
  */
 export function latestPeriod(facts: ResearchFact[]): string | null {
   if (!facts.length) return null

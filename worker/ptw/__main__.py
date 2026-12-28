@@ -9,7 +9,7 @@ import sys
 
 import requests
 
-from . import documents, memos, ocr, psx, reviewer, stance, thesis, valuation, youtube
+from . import documents, memos, ocr, psx, reference, reviewer, stance, thesis, valuation, youtube
 from . import jobs as jobs_mod
 from .config import load_settings
 from .db import Db
@@ -196,8 +196,7 @@ def cmd_value(args: argparse.Namespace, db: Db) -> int:
             'symbol': args.symbol,
             'requestedBy': args.user_id,
             'requiredReturn': args.required_return,
-            'dividendGrowth': args.dividend_growth,
-            'targetPb': args.target_pb,
+            'growth': args.growth,
         },
     }
     print(valuation.handle_value(db, args.settings, job))
@@ -281,16 +280,19 @@ def cmd_ocr_probe(args: argparse.Namespace, db: Db) -> int:
 
 def cmd_stance(args: argparse.Namespace, db: Db) -> int:
     owner = documents.resolve_owner(db, args.settings, {'requestedBy': args.user_id})
+    session = requests.Session()
     if args.symbol:
-        results = [stance.compute_for_symbol(db, owner, args.symbol.upper())]
+        symbol = args.symbol.upper()
+        reference.refresh(db, session, symbol)
+        results = [stance.compute_for_symbol(db, owner, symbol)]
     else:
-        results = stance.compute_all(db, args.settings, owner)
+        results = stance.compute_all(
+            db, args.settings, owner, prepare=lambda name: reference.refresh(db, session, name)
+        )
 
     for result in results:
-        print(
-            f'{result.symbol:<8} {result.stance:<6} confidence {result.confidence:>5.0f}'
-            f'  {result.rationale[:90]}'
-        )
+        agreement = '' if result.confidence is None else f'{result.confidence:.0f}%'
+        print(f'{result.symbol:<8} {result.stance:<6} {agreement:>4}  {result.rationale[:150]}')
     counts: dict[str, int] = {}
     for result in results:
         counts[result.stance] = counts.get(result.stance, 0) + 1
@@ -360,8 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
     value.add_argument('symbol')
     value.add_argument('--user-id', default=None)
     value.add_argument('--required-return', type=float, default=None)
-    value.add_argument('--dividend-growth', type=float, default=None)
-    value.add_argument('--target-pb', type=float, default=None)
+    value.add_argument('--growth', type=float, default=None)
     value.set_defaults(func=cmd_value)
 
     thesis = sub.add_parser('thesis', help='write the research note for a company')

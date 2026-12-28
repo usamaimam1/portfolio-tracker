@@ -1,30 +1,37 @@
 """Buy / hold / sell stance per holding, derived by rule.
 
-The decision is arithmetic on numbers that already passed the accounting checks:
-a composite fair value against the current price. No model is consulted, so the
-same inputs always produce the same stance and the reason can be read back.
+Fair value depends on a return and a growth rate nobody knows, so one number is
+not enough to act on. The valuation covers a range of both, and a stance needs at
+least 80% of those cases to agree. No model is consulted, so the same inputs always
+produce the same stance and the reason can be read back.
 
-`watch` is a first-class answer, not a fallback to fill the table: when a symbol
-has no valuation, no price, or a failing filing, saying "not enough data" is the
-honest output and the one a human should see first.
+`watch` is a first-class answer, not a fallback to fill the table: when the data
+is missing, old or contradicted, or the answer turns on the assumptions, saying so
+is the honest output and the one a human should see first.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import reference
 from .config import Settings
 from .db import Db
 from .documents import resolve_owner, utc_now
+from .facts import profit_covered, valuation_basis
 
 log = logging.getLogger(__name__)
 
-# Upside needed to lean either way. Asymmetric on purpose: a 10% discount is
-# not the mirror image of a 10% premium when the inputs carry this much error.
+# Gap from the price needed for a case to count as cheap or dear.
 BUY_UPSIDE = 0.10
 SELL_UPSIDE = -0.10
+# Share of the valued cases that must agree before saying buy or sell.
+AGREEMENT = 0.8
+MAX_PRICE_AGE = timedelta(days=7)
 
 MIN_PRICE = 1.0
 # A fair value this far from the market price is far more likely to be a unit
@@ -32,33 +39,21 @@ MIN_PRICE = 1.0
 IMPLAUSIBLE_LOW = 0.05
 IMPLAUSIBLE_HIGH = 20.0
 
+# Stored in `holding_ai_stances.model`, so a rule-derived stance can be told
+# apart from one a language model wrote. The Netlify cross-check reads it.
+RULE_MODEL = 'rules'
+
 
 @dataclass
 class Stance:
     symbol: str
     stance: str
-    confidence: float
+    # Percentage of valued cases that agree with the stance; None for `watch`.
+    confidence: float | None
     rationale: str
-    price: float | None
-    fair_base: float | None
-    fair_low: float | None = None
-    fair_high: float | None = None
-    band: str | None = None
+    price: float | None = None
+    fair_base: float | None = None
     evidence: list[dict[str, Any]] = field(default_factory=list)
-
-
-def _band(upside: float | None) -> str | None:
-    if upside is None:
-        return None
-    if upside > 0.25:
-        return 'deep discount'
-    if upside > BUY_UPSIDE:
-        return 'discount'
-    if upside >= SELL_UPSIDE:
-        return 'near fair value'
-    if upside >= -0.30:
-        return 'premium'
-    return 'steep premium'
 
 
 def derive_stance(
@@ -67,181 +62,155 @@ def derive_stance(
     price: float | None,
     valuations: list[dict[str, Any]],
     check_statuses: list[str] | None = None,
-    has_thesis: bool = False,
+    problems: list[str] | None = None,
+    reason: str | None = None,
 ) -> Stance:
-    """Turn a valuation and a price into a stance, or into `watch` with a reason."""
-    composite = next(
-        (row for row in valuations if row.get('method') == 'composite'),
-        valuations[0] if valuations else None,
-    )
+    """Turn a valuation and a price into a stance, or into `watch` with a reason.
 
-    if not composite or not composite.get('fair_base'):
-        return Stance(
-            symbol=symbol,
-            stance='watch',
-            confidence=5.0,
-            rationale=(
-                f'No fair value for {symbol} yet — run `ptw value {symbol}` '
-                f'once its facts are extracted.'
-            ),
-            price=price,
-            fair_base=None,
+    `problems` are reasons the inputs cannot be relied on; any of them means `watch`.
+    `reason` says why there is no valuation, when that is known.
+    """
+    composite = next((row for row in valuations if row.get('method') == 'composite'), None)
+    fair_base = float(composite['fair_base']) if composite else None
+
+    def watch(rationale: str, kind: str) -> Stance:
+        return Stance(symbol, 'watch', None, rationale, price, fair_base, [{'kind': kind}])
+
+    if composite is None or not fair_base:
+        why = reason or (
+            f'`ptw value {symbol}` needs profit, EPS and a balance sheet from one annual report'
         )
+        return watch(f'No fair value for {symbol} yet: {why}.', 'no_valuation')
 
     if price is None or price < MIN_PRICE:
-        return Stance(
-            symbol=symbol,
-            stance='watch',
-            confidence=5.0,
-            rationale=(
-                f'A fair value of {composite["fair_base"]:.2f} exists for {symbol} '
-                f'but there is no usable price to compare it with.'
-            ),
-            price=price,
-            fair_base=float(composite['fair_base']),
-        )
+        return watch(f'There is no usable price for {symbol} to compare with.', 'no_price')
 
-    fair_base = float(composite['fair_base'])
-    fair_low = float(composite.get('fair_low') or fair_base)
-    fair_high = float(composite.get('fair_high') or fair_base)
-
-    ratio = fair_base / price if price else 0
+    ratio = fair_base / price
     if ratio < IMPLAUSIBLE_LOW or ratio > IMPLAUSIBLE_HIGH:
-        return Stance(
-            symbol=symbol,
-            stance='watch',
-            confidence=10.0,
-            rationale=(
-                f'The fair value for {symbol} ({fair_base:,.2f}) is {ratio:.3g}× the price '
-                f'({price:,.2f}). That is almost certainly a unit error in the filing '
-                f'(rupees against thousands), not a mispricing — check the statement header.'
-            ),
-            price=price,
-            fair_base=fair_base,
-            fair_low=fair_low,
-            fair_high=fair_high,
-            evidence=[{'kind': 'unit_suspicion', 'ratio': round(ratio, 6)}],
+        return watch(
+            f'The fair value for {symbol} ({fair_base:,.2f}) is {ratio:.3g}× the price '
+            f'({price:,.2f}). That is almost certainly a unit error in the filing '
+            f'(rupees against thousands), not a mispricing — check the statement header.',
+            'unit_suspicion',
         )
 
-    upside = fair_base / price - 1
-    band = _band(upside)
-
-    checks = check_statuses or []
-    failed = [status for status in checks if status == 'fail']
-    passed = [status for status in checks if status == 'pass']
-
+    failed = [status for status in check_statuses or [] if status == 'fail']
     if failed:
-        return Stance(
-            symbol=symbol,
-            stance='watch',
-            confidence=10.0,
-            rationale=(
-                f'{len(failed)} accounting check(s) fail on the latest filing for '
-                f'{symbol}, so the fair value of {fair_base:,.2f} cannot be trusted '
-                f'yet. Fix the extraction before acting.'
-            ),
-            price=price,
-            fair_base=fair_base,
-            fair_low=fair_low,
-            fair_high=fair_high,
-            band=band,
-            evidence=[{'kind': 'check_failed', 'count': len(failed)}],
+        return watch(
+            f'{len(failed)} accounting check(s) fail on the reports used to value {symbol}, '
+            f'so its fair value cannot be trusted yet. Fix the extraction before acting.',
+            'check_failed',
         )
 
-    methods = len({row.get('method') for row in valuations if row.get('method')})
-    confidence = 50.0
-    confidence += 20 if methods >= 3 else 10 if methods >= 2 else 0
-    confidence += 15 if passed and not failed else 0
-    confidence += 10 if has_thesis else 0
-    # A degenerate range means every method agreed to the paisa, which in
-    # practice means only one method produced a number.
-    if fair_low == fair_high:
-        confidence -= 20
-    confidence = max(5.0, min(95.0, confidence))
+    if problems:
+        return watch(f'Not safe to act on {symbol}: {"; ".join(problems)}.', 'unconfirmed')
 
-    if upside > BUY_UPSIDE:
-        stance = 'buy'
-    elif upside < SELL_UPSIDE:
-        stance = 'sell'
-    else:
-        stance = 'hold'
+    cases = [float(value) for value in (composite.get('inputs') or {}).get('cases') or []]
+    if not cases:
+        return watch(
+            f'The valuation of {symbol} predates the range test — run `ptw value {symbol}`.',
+            'no_cases',
+        )
 
-    direction = 'below' if upside > 0 else 'above'
-    rationale = (
-        f'Composite fair value {fair_base:,.2f} (range {fair_low:,.2f} – {fair_high:,.2f}) '
-        f'against a price of {price:,.2f} leaves {upside * 100:+.1f}% — {band}. '
-        f'The price sits {direction} the base case, and {methods} valuation method(s) '
-        f'with {len(passed)} passing check(s) support the estimate.'
+    cheap = sum(value / price - 1 > BUY_UPSIDE for value in cases) / len(cases)
+    dear = sum(value / price - 1 < SELL_UPSIDE for value in cases) / len(cases)
+    upside = fair_base / price - 1
+    summary = (
+        f'Across {len(cases)} combinations of return and growth, the shares look cheap at '
+        f'{price:,.2f} in {cheap:.0%} and dear in {dear:.0%}. The middle fair value is '
+        f'{fair_base:,.2f} ({upside:+.0%}).'
     )
 
+    if cheap >= AGREEMENT:
+        verdict, agreement = 'buy', cheap
+    elif dear >= AGREEMENT:
+        verdict, agreement = 'sell', dear
+    elif SELL_UPSIDE <= upside <= BUY_UPSIDE:
+        # Nothing strong either way, and the price sits near the middle of the range.
+        verdict, agreement = 'hold', 1 - cheap - dear
+    else:
+        return watch(
+            f'{summary} The answer depends on the assumptions, so it is not a reason '
+            f'to buy or sell.',
+            'assumption_dependent',
+        )
+
     return Stance(
-        symbol=symbol,
-        stance=stance,
-        confidence=confidence,
-        rationale=rationale,
-        price=price,
-        fair_base=fair_base,
-        fair_low=fair_low,
-        fair_high=fair_high,
-        band=band,
-        evidence=[
-            {'kind': 'valuation', 'method': composite.get('method'), 'fair_base': fair_base},
+        symbol,
+        verdict,
+        round(agreement * 100, 1),
+        summary,
+        price,
+        fair_base,
+        [
+            {'kind': 'cases', 'count': len(cases), 'cheap': cheap, 'dear': dear},
             {'kind': 'price', 'value': price},
-            {'kind': 'checks', 'passed': len(passed), 'failed': len(failed)},
         ],
     )
 
 
-def latest_price(db: Db, symbol: str) -> float | None:
-    rows = db.select('stock_prices', 'price', symbol=f'eq.{symbol}', limit=1)
+def latest_price(db: Db, symbol: str, now: datetime) -> tuple[float | None, list[str]]:
+    """The stored price, and a problem to report when it is too old to use."""
+    rows = db.select('stock_prices', 'price, updated_at', symbol=f'eq.{symbol}', limit=1)
     if not rows:
-        return None
-    try:
-        return float(rows[0]['price'])
-    except (TypeError, ValueError):
-        return None
+        return None, []
+    updated = datetime.fromisoformat(str(rows[0]['updated_at']))
+    stale = now - updated > MAX_PRICE_AGE
+    return float(rows[0]['price']), [f'its price is from {updated.date()}'] if stale else []
 
 
-def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
-    valuations = db.select(
-        'valuations',
-        'method, fair_low, fair_base, fair_high, as_of',
-        user_id=f'eq.{user_id}',
-        company_symbol=f'eq.{symbol}',
-        order='as_of.desc',
-        limit=20,
-    )
-    # Only the newest as_of: a stale scenario from an earlier period would
-    # otherwise mix with the current one.
-    newest = valuations[0]['as_of'] if valuations else None
-    current = [row for row in valuations if row.get('as_of') == newest]
-
-    # document_checks has no symbol column; it belongs to a document.
-    document_ids = [
-        row['id']
-        for row in db.select(
-            'documents',
-            'id',
-            symbol=f'eq.{symbol}',
-            parse_state='eq.extracted',
-            limit=5,
-        )
-    ]
+def compute_for_symbol(
+    db: Db,
+    user_id: str,
+    symbol: str,
+    *,
+    as_of: str | None = None,
+    reason: str | None = None,
+) -> Stance:
+    now = datetime.now(timezone.utc)
+    price, problems = latest_price(db, symbol, now)
+    # Only the valuation and the checks for the period and filings in use today: a
+    # newer-dated valuation may come from a report since found to be part-year.
+    facts, period = valuation_basis(db, user_id, symbol)
+    valuations: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
-    for document_id in document_ids:
-        checks.extend(
-            db.select('document_checks', 'status', document_id=f'eq.{document_id}', limit=50)
+    if facts:
+        valuations = db.select(
+            'valuations',
+            'method, fair_low, fair_base, fair_high, as_of, inputs',
+            user_id=f'eq.{user_id}',
+            company_symbol=f'eq.{symbol}',
+            as_of=f'eq.{as_of or period["period_end"]}',
         )
-    theses = db.select(
-        'company_theses', 'id', user_id=f'eq.{user_id}', company_symbol=f'eq.{symbol}', limit=1
-    )
+        for document_id in period['documents']:
+            checks += db.select(
+                'document_checks',
+                'status',
+                user_id=f'eq.{user_id}',
+                document_id=f'eq.{document_id}',
+            )
+        published = db.select('company_reference', '*', symbol=f'eq.{symbol}', limit=1)
+        profit = profit_covered(facts, period)
+        if not valuations and profit is not None and profit <= 0:
+            span = 'last 12 months were' if period['interim'] else 'latest full year was'
+            reason = f'its {span} a loss'
+        composite = next((row for row in valuations if row['method'] == 'composite'), {})
+        problems += reference.problems(
+            published[0] if published else None,
+            facts=facts,
+            year=int(str(period['annual_end'])[:4]),
+            shares=(composite.get('inputs') or {}).get('shares'),
+            now=now,
+            interim=period['interim'],
+        )
 
     stance = derive_stance(
         symbol,
-        price=latest_price(db, symbol),
-        valuations=current,
+        price=price,
+        valuations=valuations,
         check_statuses=[row.get('status') or '' for row in checks],
-        has_thesis=bool(theses),
+        problems=problems,
+        reason=reason,
     )
 
     db.insert(
@@ -250,10 +219,15 @@ def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
             'user_id': user_id,
             'symbol': symbol,
             'stance': stance.stance,
-            'confidence': round(stance.confidence, 2),
+            'confidence': stance.confidence,
             'validation': 'supported' if stance.stance != 'watch' else 'insufficient_filings',
             'rationale': stance.rationale,
             'filing_evidence': stance.evidence,
+            # Upserting over a model-written row must not leave its details behind.
+            'model': RULE_MODEL,
+            'channel_claims': [],
+            'youtube_doc_ids': [],
+            'filing_doc_ids': [],
             'generated_at': utc_now(),
         },
         on_conflict='user_id,symbol',
@@ -262,17 +236,31 @@ def compute_for_symbol(db: Db, user_id: str, symbol: str) -> Stance:
     return stance
 
 
-def compute_all(db: Db, settings: Settings, user_id: str | None = None) -> list[Stance]:
+def compute_all(
+    db: Db,
+    settings: Settings,
+    user_id: str | None = None,
+    *,
+    prepare: Callable[[str], None] | None = None,
+) -> list[Stance]:
+    """Every symbol's stance. `prepare` runs first, to refresh what a stance reads."""
     owner = user_id or resolve_owner(db, settings)
-    symbols = sorted(
-        {
-            row['company_symbol']
-            for row in db.select_all('facts', 'company_symbol', user_id=f'eq.{owner}')
-        }
-    )
+    symbols = {
+        row['company_symbol']
+        for row in db.select_all('facts', 'company_symbol', user_id=f'eq.{owner}')
+    }
+    # A symbol whose facts were all removed still has its old stance on screen, so
+    # revisit those too. Stances a model wrote are not ours to replace here.
+    symbols |= {
+        row['symbol']
+        for row in db.select_all('holding_ai_stances', 'symbol, model', user_id=f'eq.{owner}')
+        if row.get('model') in (None, RULE_MODEL)
+    }
     stances = []
-    for symbol in symbols:
+    for symbol in sorted(symbols):
         try:
+            if prepare:
+                prepare(symbol)
             stances.append(compute_for_symbol(db, owner, symbol))
         except Exception as exc:  # one symbol should not stop the sweep
             log.warning('stance failed for %s: %s', symbol, exc)

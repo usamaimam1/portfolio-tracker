@@ -408,17 +408,27 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
         pages, symbol=doc.get('symbol') or 'UNKNOWN', document_id=document_id
     )
 
+    # Replaced on every run, so a report that stops being readable leaves nothing behind.
+    db.delete('year_to_date', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
+
+    if result.unsupported:
+        # An earlier version may have stored this report under the wrong period.
+        # Those facts are wrong by definition, so do not leave them to be valued.
+        merge_facts(db, document_id, owner, [])
+        db.delete('document_checks', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
+
     if not result.facts:
+        reason = result.unsupported or 'no statement rows recognised'
         db.update(
             'documents',
             {'id': f'eq.{document_id}'},
             {
                 'parse_state': 'needs_review',
-                'parse_error': 'no statement rows recognised',
+                'parse_error': reason,
                 'updated_at': utc_now(),
             },
         )
-        raise PermanentError('no statement rows recognised')
+        raise PermanentError(reason)
 
     if not result.period_end:
         raise PermanentError('statement period not found — facts need a period_end')
@@ -431,6 +441,19 @@ def handle_extract(db: Db, settings: Settings, job: dict[str, Any]) -> dict[str,
         fact['user_id'] = owner
 
     kept, reset, removed = merge_facts(db, document_id, owner, result.facts)
+
+    if result.year_to_date:
+        db.insert(
+            'year_to_date',
+            {
+                'document_id': document_id,
+                'user_id': owner,
+                'company_symbol': result.facts[0]['company_symbol'],
+                'period_end': result.period_end.isoformat(),
+                'extractor_version': result.facts[0]['extractor_version'],
+                **result.year_to_date,
+            },
+        )
 
     db.delete('document_checks', {'document_id': f'eq.{document_id}', 'user_id': f'eq.{owner}'})
     if checks:
@@ -507,8 +530,8 @@ def merge_facts(
 
     Re-extracting used to delete every fact for the document, which would throw
     away work done in the review screen. Instead the rows are upserted on their
-    natural key: an unchanged verified fact keeps its flag, a verified fact whose
-    value moved is re-opened for review, and facts that no longer exist are
+    natural key: an unchanged reviewed fact keeps its flag, a verified or rejected
+    fact whose value moved is re-opened for review, and facts that no longer exist are
     deleted.
 
     Returns (kept_verified, reset_to_review, removed).
@@ -533,7 +556,7 @@ def merge_facts(
     for row in facts:
         key = _fact_key(row)
         previous = by_key.get(key)
-        if not previous or previous['verification'] != 'verified':
+        if not previous or previous['verification'] not in ('verified', 'rejected'):
             continue
         if float(previous['value']) != float(row['value']):
             db.update(

@@ -4,6 +4,7 @@ import { aiCorsHeaders, getSupabaseEnv, jsonResponse, requireUser } from './_sha
 import { deepseekChatJson } from './_shared/deepseek.ts'
 import { formatChunksForPrompt, retrieveChunks } from './_shared/ai-retrieve.ts'
 import { finishAiRun, startAiRun } from './_shared/ai-store.ts'
+import { isCalculatedStance } from './_shared/stance.ts'
 
 type CrossCheckResult = {
   channel_claims: string[]
@@ -120,18 +121,29 @@ Not financial advice.`,
       generated_at: new Date().toISOString(),
     }
 
-    const { data: saved, error } = await service
+    // A model's opinion never replaces a stance calculated from the filings; in
+    // that case it is kept only as the note below.
+    const { data: existing, error: existingError } = await service
       .from('holding_ai_stances')
-      .upsert(row, { onConflict: 'user_id,symbol' })
-      .select('*')
-      .single()
-    if (error) throw error
+      .select('model')
+      .eq('user_id', user.id)
+      .eq('symbol', symbol)
+      .maybeSingle()
+    if (existingError) throw existingError
+    const keptCalculated = isCalculatedStance(existing)
+
+    if (!keptCalculated) {
+      const { error } = await service
+        .from('holding_ai_stances')
+        .upsert(row, { onConflict: 'user_id,symbol' })
+      if (error) throw error
+    }
 
     // Attach filing_validation note for drawer
     await service.from('holding_ai_notes').insert({
       user_id: user.id,
       symbol,
-      content: `Validation: ${validation}\nStance: ${stance} (${row.confidence}%)\n\n${result.rationale}`,
+      content: `Validation: ${validation}\nAI stance: ${stance} (${row.confidence}%)\n\n${result.rationale}`,
       source: 'filing_validation',
       model: row.model,
       metadata: {
@@ -151,7 +163,7 @@ Not financial advice.`,
       },
     })
 
-    return jsonResponse(200, { ok: true, stance: saved })
+    return jsonResponse(200, { ok: true, stance: row, keptCalculated })
   } catch (err) {
     if (runId) {
       try {

@@ -60,7 +60,7 @@ objects, and page text on behalf of every user.
 | `python -m ptw youtube --limit 4` | Register videos and queue transcript fetching |
 | `python -m ptw transcript <document-id>` | Fetch one transcript without the queue |
 | `python -m ptw claims <document-id>` | Extract claims from one transcript |
-| `python -m ptw value FFC` | Compute fair-value scenarios from the latest annual facts |
+| `python -m ptw value FFC` | Compute fair-value scenarios from the last 12 months, or the latest full year |
 | `python -m ptw thesis FFC` | Write the research note from those numbers |
 | `python -m ptw stance FFC` | Derive a buy/hold/sell stance from the valuation and price |
 | `python -m ptw stance` | Recompute the stance for every symbol with facts |
@@ -123,9 +123,17 @@ than passing silently.
 
 Known limits, by design:
 
-- Only two numeric columns are read. A six- or nine-month report prints the
-  quarter and the cumulative period side by side, so the extractor refuses those
-  documents (`needs_review`) instead of storing the wrong column.
+- A six- or nine-month report prints the quarter and the year to date side by side.
+  Only the latest quarter's profit statement is read, and only when the column
+  headings and the figures agree on which columns are the quarter (the year to date
+  must be the larger). Otherwise the document is refused (`needs_review`) and any
+  facts an earlier version stored for it are removed. Statements printed side by
+  side on one page are refused this way. Interim reports that do not say how many
+  months they cover are refused too.
+- The PDF text sometimes splits a number (`2 80,824,279`). It is joined when there
+  is only one way to read it; otherwise that line is left out.
+- Each statement is read from its first pages only. A line missing there stays
+  missing: it is not filled in from the notes or the group's accounts.
 - Quarterly reports are read from the same rules as annuals, including FFC's
   `CONDENSED INTERIM` headings and `(Rupees '000)` unit line.
 - A layout with no recognisable statement headings yields no facts, and the
@@ -160,33 +168,57 @@ lands in `llm_usage` so the monthly budget is visible.
 ## Valuation and thesis
 
 `value_company` is arithmetic on facts that already passed the accounting checks.
-Three methods, each with a low/base/high scenario:
+Facts a reviewer rejected are left out, all facts come from one filing, and each
+is converted to rupees using its own unit. Two methods:
 
-| method | formula | what it assumes |
+| method | formula | when it is used |
 |---|---|---|
-| `earnings_power` | EPS ÷ required return | no growth; the earnings stream is worth a perpetuity at your hurdle rate |
-| `ddm` | DPS × (1 + g) ÷ (r − g) | dividends grow steadily and the payout is sustainable |
-| `book_value` | BVPS × target P/B | the market should pay a multiple of book for this business |
+| `earnings_power` | EPS × (1 − g ÷ ROE) × (1 + g) ÷ (r − g) | always; growth has to be paid for out of profit |
+| `ddm` | the same, with the dividend in place of EPS when it is lower | only when at least half of earnings is paid out |
 
-Assumptions are yours, not the model's: `VALUATION_REQUIRED_RETURN` (0.16),
-`VALUATION_DIVIDEND_GROWTH` (0.05), `VALUATION_TARGET_PB` (1.2), each overridable
-per run. Every row stores the assumptions, the share count and **the ids of the
-facts it used** in `inputs`, so a range can be rebuilt and argued with.
+Equity is taken from the balance sheet beside the profit statement, and only when it and
+the liabilities add up to the balance sheet total; many filers print it without a label.
+Growth above the return on equity is treated as no growth, because the company could
+not fund it. A company with a loss or without positive equity is not valued.
 
-Two details that matter more than they look:
+Nobody knows the right return (`r`) or growth (`g`), so each method is valued for
+every combination of low, middle and high: 17% ± 2 points and 6% ± 3 points. The
+return is the 10-year government bond yield (about 13% in December 2026) plus 4
+points; revisit it when yields move. Set the middles with `VALUATION_REQUIRED_RETURN`
+and `VALUATION_GROWTH`, or per run. Every row stores its cases, the assumptions, the
+share count and **the ids of the facts it used** in `inputs`.
 
-- **The latest full year is the base.** A newer quarter is ignored: valuing on one
-  quarter's EPS would make almost any stock look cheap.
-- **The composite range is the spread of the method base cases**, not the union of
-  every scenario. Mixing one method's downside with another's upside squares the
-  uncertainty and produces a range nobody can act on. Per-method rows keep the
-  scenario spread.
+- **The base is the last 12 months** when an interim report later than the latest full
+  year is stored: full year + this year to date − the same months of last year. Both
+  year-to-date figures come from that one interim report (`year_to_date`), which must
+  start where the full year ended. Otherwise the latest full year is the base. A single
+  quarter is never valued on its own.
+- Earnings per share use the share count implied by the newer report, so a split, bonus
+  or new issue does not distort them. Equity comes from the newer report when it can be
+  proven there. Dividends count only when both periods' payments were read.
+- **The composite is the middle of all cases**, with the top and bottom tenth left
+  out of its range.
 
 The share count is derived, and the derivation is self-checking: `share capital ÷
 face value` is used only when it reproduces the statement's own EPS to within 2%;
 otherwise the share count is backed out of `profit ÷ EPS`, so a wrong face value
 cannot distort every per-share figure. Which path was taken is stored as
 `shares_source`.
+
+`ptw stance` counts how many cases put fair value more than 10% above or below the
+price. At least 80% above is `buy`, at least 80% below is `sell`, and a middle value
+within 10% of the price is `hold`. Confidence is the share of cases that agree; it
+measures how much the assumptions matter, not the chance of making money.
+
+Anything else is `watch`, with the reason. That includes a failed accounting check, a
+price more than 7 days old, and any disagreement with the PSX company page
+(`company_reference`, refreshed when older than 7 days): a share count more than 5%
+apart (a split or bonus), revenue, profit or EPS more than 2% apart, a newer full
+year, or two newer quarters. For the last 12 months, the full year and the year to date
+(against the sum of PSX's quarters) are each checked; last year's part of the
+calculation has no second source. Those figures only block a stance, never feed one. A
+calculated stance is stored with `model = 'rules'`, and the app's AI cross-check
+never overwrites it; its opinion is kept as a note.
 
 `write_thesis` asks the model for prose over that JSON — facts, checks, valuation
 rows, and the best claims — and then **re-reads every number it wrote**. Any figure

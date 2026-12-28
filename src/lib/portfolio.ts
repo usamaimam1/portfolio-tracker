@@ -821,3 +821,7 @@ export function formatPct(value: number, digits = 2): string {
 export function formatQty(value: number): string {
   return new Intl.NumberFormat('en-PK', { maximumFractionDigits: 0 }).format(value)
 }
+
+/** The day of a timestamp in Karachi, as YYYY-MM-DD. */
+export const karachiDate = (timestamp: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(timestamp))
