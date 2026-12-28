@@ -22,7 +22,11 @@ const PSX_FETCH_HEADERS: Record<string, string> = {
 }
 
 function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function attrDataOrder(attrs: string): string | null {
