@@ -119,12 +119,15 @@ function karachiDate() {
   return `${value.year}-${value.month}-${value.day}`
 }
 
-async function upsertPriceHistory(
+export async function upsertPriceHistory(
   supabase: SupabaseClient,
   priceRows: Record<string, unknown>[],
 ) {
   const priceDate = karachiDate()
-  const historyRows = priceRows.map((row) => ({
+  // PSX lists a share that has never traded at 0. The table refuses that, and one
+  // refused row would lose the whole day's history.
+  const traded = priceRows.filter((row) => Number(row.price) > 0)
+  const historyRows = traded.map((row) => ({
     symbol: row.symbol,
     price_date: priceDate,
     close_price: row.price,
