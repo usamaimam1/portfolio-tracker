@@ -203,8 +203,8 @@ export function RankingPage() {
             <li>Value is profit against market value, for the latest year and the average year.</li>
             <li>
               Profitability is net margin over three years. It favours software and medicines over
-              refineries and fuel retailers, whose margins are always thin. Banks have none, so they
-              are scored on the other two.
+              refineries and fuel retailers, whose margins are always thin. Banks and companies that
+              earn mostly from businesses they part-own have none, and are scored on the other two.
             </li>
             <li>
               Growth is the change in profit and sales across the years on PSX. It includes growth

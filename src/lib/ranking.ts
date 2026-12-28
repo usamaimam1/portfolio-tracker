@@ -75,7 +75,9 @@ export function positions(values: Array<number | null>): Array<number | null> {
 function measure(company: CompanyFigures) {
   const years = Object.keys(company.annual).sort()
   const profits = years.flatMap((year) => company.annual[year].profit ?? [])
-  const sales = years.flatMap((year) => company.annual[year].sales ?? [])
+  // With a year missing, the change would compare different spans or a different business.
+  const allSales = years.map((year) => company.annual[year].sales)
+  const sales = allSales.every((value) => value !== undefined) ? allSales : []
   if (company.sector && HOLDING_COMPANY_SECTOR.test(company.sector)) {
     return 'a holding company, and PSX may leave out what its subsidiaries earn'
   }
@@ -87,17 +89,18 @@ function measure(company: CompanyFigures) {
   const latestProfit = company.annual[latestYear].profit
   if (latestProfit === undefined) return `no ${latestYear} profit on PSX`
 
-  const margins = years.flatMap((year) => {
+  const margins = years.slice(-MIN_YEARS).flatMap((year) => {
     const { sales: sold, profit } = company.annual[year]
     return sold && profit !== undefined ? profit / sold : []
   })
+  // Banks have no sales. A profit above sales comes from owning other companies.
+  const hasMargin = margins.length === MIN_YEARS && margins.every((value) => value <= 1)
   return {
     company,
     latestYear: Number(latestYear),
     latestYield: latestProfit / marketValue,
     averageYield: mean(profits) / marketValue,
-    // Banks have no sales figure, so no margin.
-    margin: margins.length >= MIN_YEARS ? mean(margins.slice(-MIN_YEARS)) : null,
+    margin: hasMargin ? mean(margins) : null,
     profitChange: change(profits),
     salesChange: change(sales),
   }

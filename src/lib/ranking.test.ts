@@ -68,6 +68,16 @@ describe('rankCompanies', () => {
     expect(row.score).toBeCloseTo((row.parts.value! + row.parts.growth!) / 2)
   })
 
+  it('gives no margin when sales are missing or profit comes from elsewhere', () => {
+    const others = [company('A', [50, 60, 70]), company('B', [90, 90, 90])]
+    // HUBC: no sales in the latest year, and a profit above sales the year before.
+    const gap = company('GAP', [300, 340, 190, 240], { sales: [445, 415, 330, 0] })
+    delete gap.annual['2025'].sales
+    expect(find([gap, ...others], 'GAP').margin).toBeNull()
+    const investor = company('INVESTOR', [100, 100, 190], { sales: [445, 415, 132] })
+    expect(find([investor, ...others], 'INVESTOR').margin).toBeNull()
+  })
+
   it('shows how far a rank depends on the weights', () => {
     const rows = [
       company('VALUE', [100, 100, 100], { price: 1, sales: [9000, 9000, 9000] }),
