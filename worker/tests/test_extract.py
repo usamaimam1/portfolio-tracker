@@ -323,6 +323,31 @@ def test_a_summary_table_is_not_mistaken_for_a_statement():
     ) is None
 
 
+def test_commentary_is_not_mistaken_for_a_statement():
+    """FFC 2025, page 62: its "(Rs million)" used to set the unit of the report."""
+    assert extract.classify_page(
+        'Profit or Loss Analysis\nTurnover\nProfit or Loss Waterfall\n'
+        '2025 | 432.41 bn 2024 | 373.54 bn\n(Rs million)'
+    ) is None
+    assert extract.classify_page('profit or loss. The Group\u2019s financial liabilities') is None
+
+
+def test_singular_cash_flow_heading_is_recognised():
+    """MTL 2025, page 112."""
+    assert extract.classify_page(
+        'Unconsolidated Statement\nof Cash Flow\nFor the year ended June 30, 2025'
+    ) == 'CF'
+
+
+def test_dividends_to_minority_owners_are_not_the_dividend():
+    def item(label: str) -> str | None:
+        return extract.match_line_item(label, 'CF')
+
+    assert item('Dividends paid to non\u2013controlling interests') is None
+    assert item('Dividends paid to owners of the Holding Company') == 'dividends_paid'
+    assert item('Dividend paid') == 'dividends_paid'
+
+
 def test_period_written_as_at_or_as_a_range():
     assert extract.parse_period(
         'UNCONSOLIDATED STATEMENT\nAt December 31, 2024'

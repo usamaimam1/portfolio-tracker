@@ -28,12 +28,17 @@ EXTRACTOR_VERSION = 'extract-v2'
 _PREFIX = r'^(?:(?:condensed|interim|consolidated|unconsolidated|separate)\s+)*'
 STATEMENT_HEADINGS = (
     ('BS', re.compile(_PREFIX + r'(?:statement of financial position|balance sheet)\b', re.I)),
-    # Some banks drop "statement of": "PROFIT AND LOSS ACCOUNT".
+    # Some banks drop "statement of": "PROFIT AND LOSS ACCOUNT". One of the two has
+    # to be there, or commentary such as "Profit or Loss Analysis" reads as a
+    # statement and its "Rs million" becomes the unit of the whole report.
     (
         'IS',
-        re.compile(_PREFIX + r'(?:statement of\s+)?profit (?:or|and) loss(?: account)?\b', re.I),
+        re.compile(
+            _PREFIX + r'(?:statement of profit (?:or|and) loss|profit (?:or|and) loss account)\b',
+            re.I,
+        ),
     ),
-    ('CF', re.compile(_PREFIX + r'statement of cash flows\b', re.I)),
+    ('CF', re.compile(_PREFIX + r'statement of cash flows?\b', re.I)),
 )
 
 UNIT_PATTERNS = (
@@ -177,7 +182,8 @@ CF_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ('net_cash_investing', r'^net cash .*investing activities\b'),
         ('net_cash_financing', r'^net cash .*financing activities\b'),
         ('capital_expenditure', r'^(fixed )?capital expenditure\b'),
-        ('dividends_paid', r'^dividend(s)? paid\b'),
+        # Group accounts also list dividends paid to a subsidiary's other owners.
+        ('dividends_paid', r'^dividends? paid\b(?!\s+to\s+(?:the\s+)?(?:non|minority))'),
         ('cash_at_beginning', r'^cash and cash equivalents at (the )?beginning\b'),
         ('cash_at_end', r'^cash and cash equivalents at (the )?(end|period end)\b'),
     )
